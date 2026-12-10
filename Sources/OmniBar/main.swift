@@ -29,6 +29,18 @@ private func runImportDryRun() -> Int32 {
         print("[Vanilla] Error: \(error.localizedDescription)")
     }
 
+    do {
+        let spectacle = try SpectacleImporter().importConfiguration()
+        hadAnySuccess = true
+        print("[Spectacle] Shortcuts: \(spectacle.boundCount) bound, \(spectacle.unboundCount) unbound (\(spectacle.shortcuts.count) total)")
+        for item in spectacle.shortcuts {
+            let keyLabel = item.isBound ? item.formattedShortcut : "(unbound)"
+            print("  \(item.action.rawValue) (\(item.action.displayName)) -> \(keyLabel)")
+        }
+    } catch {
+        print("[Spectacle] Error: \(error.localizedDescription)")
+    }
+
     return hadAnySuccess ? 0 : 1
 }
 

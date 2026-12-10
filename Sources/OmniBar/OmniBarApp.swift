@@ -6,16 +6,38 @@ import OmniBarCore
 final class OmniBarAppState: ObservableObject {
     @Published var config: OmniBarConfig
     @Published var migrationStatusMessage: String?
+    @Published var isAccessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
 
     private let store = ConfigStore()
     private let hotKeyManager = HotKeyManager()
     private let menuBarController = MenuBarController()
+    private let windowManager = WindowManager()
     private lazy var settingsController = SettingsWindowController(appState: self)
 
     init() {
-        if store.exists, let loaded = try? store.load() {
+        if store.exists, var loaded = try? store.load() {
+            var updated = false
+            if !loaded.importedFromSpectacle {
+                do {
+                    let spectacle = try SpectacleImporter().importConfiguration()
+                    loaded.windowManager.shortcuts = spectacle.shortcuts
+                    loaded.importedFromSpectacle = true
+                    updated = true
+                    AppLogger.shared.log(
+                        "SpectacleImporter: Auto-migrated \(spectacle.boundCount) bound and \(spectacle.unboundCount) unbound window shortcuts"
+                    )
+                } catch {
+                    AppLogger.shared.log("SpectacleImporter auto-migration skipped: \(error.localizedDescription)")
+                }
+            }
             self.config = loaded
-            AppLogger.shared.log("Loaded existing config (\(loaded.shortcuts.filter(\.isBound).count) bound shortcuts)")
+            if updated {
+                try? store.save(loaded)
+            }
+            AppLogger.shared.log(
+                "Loaded existing config (\(loaded.shortcuts.filter(\.isBound).count) app, " +
+                "\(loaded.windowManager.shortcuts.filter(\.isBound).count) window shortcuts)"
+            )
         } else {
             self.config = Self.buildInitialMigratedConfig()
             do {
@@ -24,6 +46,12 @@ final class OmniBarAppState: ObservableObject {
             } catch {
                 AppLogger.shared.log("Failed to save initial config: \(error.localizedDescription)")
             }
+        }
+
+        hotKeyManager.onWindowAction = { [weak self] action in
+            guard let self else { return }
+            self.isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
+            self.windowManager.perform(action, config: self.config.windowManager)
         }
 
         menuBarController.onOpenSettings = { [weak self] in
@@ -41,6 +69,7 @@ final class OmniBarAppState: ObservableObject {
     }
 
     func start() {
+        isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
         hotKeyManager.apply(config: config)
         menuBarController.apply(
             config: config.menuBar,
@@ -58,6 +87,14 @@ final class OmniBarAppState: ObservableObject {
         menuBarController.apply(config: config.menuBar)
     }
 
+    func refreshAccessibilityStatus() {
+        isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
+    }
+
+    func requestAccessibilityPermission() {
+        isAccessibilityTrusted = WindowManager.requestAccessibilityPermission()
+    }
+
     func removeShortcut(id: UUID) {
         config.shortcuts.removeAll { $0.id == id }
         saveAndApplyConfig()
@@ -72,6 +109,7 @@ final class OmniBarAppState: ObservableObject {
     }
 
     func openSettings() {
+        refreshAccessibilityStatus()
         settingsController.showWindowAndActivate()
     }
 
@@ -85,9 +123,12 @@ final class OmniBarAppState: ObservableObject {
         }
         hotKeyManager.apply(config: config)
         menuBarController.apply(config: config.menuBar, forceApplyPreferredPositions: migrated.importedFromVanilla)
-        let bound = config.shortcuts.filter(\.isBound).count
-        migrationStatusMessage = "Imported \(bound) bound shortcuts (\(config.shortcuts.count) total)."
-        AppLogger.shared.log("Re-import complete: \(bound) bound shortcuts, vanilla=\(migrated.importedFromVanilla)")
+        let appBound = config.shortcuts.filter(\.isBound).count
+        let winBound = config.windowManager.shortcuts.filter(\.isBound).count
+        migrationStatusMessage = "Imported \(appBound) app & \(winBound) window shortcuts."
+        AppLogger.shared.log(
+            "Re-import complete: \(appBound) app shortcuts, \(winBound) window shortcuts, vanilla=\(migrated.importedFromVanilla)"
+        )
     }
 
     static func buildInitialMigratedConfig(existing: OmniBarConfig? = nil) -> OmniBarConfig {
@@ -120,6 +161,17 @@ final class OmniBarAppState: ObservableObject {
             )
         } catch {
             AppLogger.shared.log("VanillaImporter skipped/failed: \(error.localizedDescription)")
+        }
+
+        do {
+            let spectacleResult = try SpectacleImporter().importConfiguration()
+            next.windowManager.shortcuts = spectacleResult.shortcuts
+            next.importedFromSpectacle = true
+            AppLogger.shared.log(
+                "SpectacleImporter: Imported \(spectacleResult.boundCount) bound and \(spectacleResult.unboundCount) unbound window shortcuts"
+            )
+        } catch {
+            AppLogger.shared.log("SpectacleImporter skipped/failed: \(error.localizedDescription)")
         }
 
         return next

@@ -13,6 +13,11 @@ struct SettingsView: View {
                     Label("Shortcuts", systemImage: "keyboard")
                 }
 
+            WindowManagerSettingsTab(appState: appState)
+                .tabItem {
+                    Label("Windows", systemImage: "macwindow.on.rectangle")
+                }
+
             MenuBarSettingsTab(appState: appState)
                 .tabItem {
                     Label("Menu Bar", systemImage: "menubar.rectangle")
@@ -178,6 +183,77 @@ private struct MenuBarSettingsTab: View {
     }
 }
 
+private struct WindowManagerSettingsTab: View {
+    @ObservedObject var appState: OmniBarAppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: appState.isAccessibilityTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                    .foregroundStyle(appState.isAccessibilityTrusted ? .green : .orange)
+                Text(
+                    appState.isAccessibilityTrusted
+                    ? "Accessibility permission granted — window management active"
+                    : "Accessibility permission required to resize & move windows"
+                )
+                .font(.callout)
+                Spacer()
+                if !appState.isAccessibilityTrusted {
+                    Button("Grant Accessibility") {
+                        appState.requestAccessibilityPermission()
+                    }
+                    .controlSize(.small)
+                }
+                Button("Refresh") {
+                    appState.refreshAccessibilityStatus()
+                }
+                .controlSize(.small)
+            }
+            .padding(8)
+            .background(Color.primary.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            HStack(spacing: 20) {
+                Toggle("Enable Window Management", isOn: $appState.config.windowManager.enabled)
+                    .onChange(of: appState.config.windowManager.enabled) { _, _ in
+                        appState.saveAndApplyConfig()
+                    }
+                Toggle("Cycle 1/2 → 2/3 → 1/3 on repeat", isOn: $appState.config.windowManager.cycleHalvesToThirds)
+                    .onChange(of: appState.config.windowManager.cycleHalvesToThirds) { _, _ in
+                        appState.saveAndApplyConfig()
+                    }
+                Spacer()
+            }
+
+            List {
+                ForEach($appState.config.windowManager.shortcuts) { $shortcut in
+                    HStack(spacing: 12) {
+                        Text(shortcut.action.displayName)
+                            .font(.system(size: 13, weight: .medium))
+                        Text(shortcut.action.rawValue)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        KeyRecorderView(
+                            keyCode: $shortcut.keyCode,
+                            modifierFlags: $shortcut.modifierFlags,
+                            keyDisplay: $shortcut.keyDisplay
+                        ) {
+                            appState.saveAndApplyConfig()
+                        }
+                        .frame(width: 120, height: 26)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .listStyle(.bordered)
+        }
+        .onAppear {
+            appState.refreshAccessibilityStatus()
+        }
+    }
+}
+
 private struct MigrationSettingsTab: View {
     @ObservedObject var appState: OmniBarAppState
 
@@ -186,7 +262,7 @@ private struct MigrationSettingsTab: View {
             Text("Local Configuration Migration")
                 .font(.headline)
 
-            Text("OmniBar reads your local Manico and Vanilla settings directly on this Mac. Personal app lists and positions are stored only in ~/Library/Application Support/OmniBar/config.json.")
+            Text("OmniBar reads your local Manico, Vanilla, and Spectacle settings directly on this Mac. Personal app lists and positions are stored only in ~/Library/Application Support/OmniBar/config.json.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
@@ -204,12 +280,18 @@ private struct MigrationSettingsTab: View {
                         Text(appState.config.importedFromVanilla ? "Imported (toggle=\(Int(appState.config.menuBar.togglePreferredPosition ?? 0)), sep=\(Int(appState.config.menuBar.separatorPreferredPosition ?? 0)))" : "Not imported")
                             .foregroundStyle(appState.config.importedFromVanilla ? .green : .secondary)
                     }
+                    HStack {
+                        Text("Spectacle Import:")
+                        Spacer()
+                        Text(appState.config.importedFromSpectacle ? "Imported (\(appState.config.windowManager.shortcuts.filter(\.isBound).count) bound / \(appState.config.windowManager.shortcuts.count) total)" : "Not imported")
+                            .foregroundStyle(appState.config.importedFromSpectacle ? .green : .secondary)
+                    }
                 }
                 .padding(4)
             }
 
             HStack {
-                Button("Re-import from Manico & Vanilla") {
+                Button("Re-import from Manico, Vanilla & Spectacle") {
                     appState.reimportFromLocalApps()
                 }
                 if let status = appState.migrationStatusMessage {

@@ -49,6 +49,80 @@ public enum KeyCodeMap {
         return mods + key
     }
 
+    public static func parseSpectacleBinding(_ binding: String) -> (keyCode: Int, modifierFlags: Int, keyDisplay: String)? {
+        let parts = binding
+            .lowercased()
+            .split(separator: "+")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard let keyToken = parts.last else { return nil }
+
+        var mods = 0
+        for modToken in parts.dropLast() {
+            switch modToken {
+            case "alt", "option", "opt":
+                mods |= nsOptionMask
+            case "cmd", "command":
+                mods |= nsCommandMask
+            case "ctrl", "control":
+                mods |= nsControlMask
+            case "shift":
+                mods |= nsShiftMask
+            default:
+                return nil
+            }
+        }
+        guard mods != 0, let keyCode = spectacleKeyCodes[keyToken] else { return nil }
+        let display = label(for: keyCode, fallback: keyToken)
+        return (keyCode: keyCode, modifierFlags: mods, keyDisplay: display)
+    }
+
+    private static let spectacleKeyCodes: [String: Int] = {
+        var map: [String: Int] = [
+            "left": 123,
+            "right": 124,
+            "down": 125,
+            "up": 126,
+            "space": 49,
+            "return": 36,
+            "enter": 36,
+            "tab": 48,
+            "escape": 53,
+            "esc": 53,
+            "delete": 51,
+            "backspace": 51,
+            "grave": 50,
+            "`": 50,
+            "minus": 27,
+            "-": 27,
+            "equal": 24,
+            "=": 24,
+            "comma": 43,
+            ",": 43,
+            "period": 47,
+            ".": 47,
+            "slash": 44,
+            "/": 44,
+            "backslash": 42,
+            "\\": 42,
+            "semicolon": 41,
+            ";": 41,
+            "quote": 39,
+            "'": 39,
+            "leftbracket": 33,
+            "[": 33,
+            "rightbracket": 30,
+            "]": 30
+        ]
+        for (code, label) in keyLabels {
+            let lower = label.lowercased()
+            if lower.count == 1 || lower.hasPrefix("f") {
+                map[lower] = code
+            }
+        }
+        return map
+    }()
+
     private static let keyLabels: [Int: String] = [
         0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X",
         8: "C", 9: "V", 11: "B", 12: "Q", 13: "W", 14: "E", 15: "R",

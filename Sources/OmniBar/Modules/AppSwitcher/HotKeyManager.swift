@@ -6,14 +6,22 @@ import OmniBarCore
 final class HotKeyManager {
     private static let signature: OSType = 0x4F4D4E42 // OMNB
 
+    private enum RegisteredAction {
+        case app(AppShortcut)
+        case window(WindowAction)
+    }
+
     private var eventHandlerRef: EventHandlerRef?
-    private var registeredHotKeys: [UInt32: (ref: EventHotKeyRef, shortcut: AppShortcut)] = [:]
+    private var registeredHotKeys: [UInt32: (ref: EventHotKeyRef, action: RegisteredAction)] = [:]
     private var nextId: UInt32 = 1
 
     private var shortcuts: [AppShortcut] = []
+    private var windowManagerConfig: WindowManagerConfig = WindowManagerConfig()
     private var hudEnabled = true
     private var hudHoldDelayMs = 180
     private var toggleHideIfFrontmost = true
+
+    var onWindowAction: ((WindowAction) -> Void)?
 
     private let hudWindow = SwitcherHUDWindow()
     private var globalFlagsMonitor: Any?
@@ -40,6 +48,7 @@ final class HotKeyManager {
 
     func apply(config: OmniBarConfig) {
         self.shortcuts = config.shortcuts
+        self.windowManagerConfig = config.windowManager
         self.hudEnabled = config.hudEnabled
         self.hudHoldDelayMs = config.hudHoldDelayMs
         self.toggleHideIfFrontmost = config.toggleHideIfFrontmost
@@ -133,51 +142,85 @@ final class HotKeyManager {
         registeredHotKeys.removeAll()
     }
 
+    private func registerOne(keyCode: Int, modifierFlags: Int, action: RegisteredAction) -> OSStatus {
+        let id = nextId
+        nextId &+= 1
+        if nextId == 0 { nextId = 1 }
+
+        let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
+        let carbonMods = KeyCodeMap.carbonModifiers(from: modifierFlags)
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            UInt32(keyCode),
+            carbonMods,
+            hotKeyID,
+            GetEventDispatcherTarget(),
+            0,
+            &ref
+        )
+        if status == noErr, let ref {
+            registeredHotKeys[id] = (ref, action)
+        }
+        return status
+    }
+
     private func reregisterShortcuts() {
         unregisterAll()
-        let bound = shortcuts.filter(\.isBound)
-        var successCount = 0
+        let boundApps = shortcuts.filter(\.isBound)
+        let boundWindows = windowManagerConfig.enabled ? windowManagerConfig.shortcuts.filter(\.isBound) : []
+
+        var appSuccess = 0
+        var windowSuccess = 0
         var failures: [String] = []
 
-        for shortcut in bound {
+        for shortcut in boundApps {
             guard let keyCode = shortcut.keyCode, let modifierFlags = shortcut.modifierFlags else { continue }
-            let id = nextId
-            nextId &+= 1
-            if nextId == 0 { nextId = 1 }
-
-            let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
-            let carbonMods = KeyCodeMap.carbonModifiers(from: modifierFlags)
-            var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(
-                UInt32(keyCode),
-                carbonMods,
-                hotKeyID,
-                GetEventDispatcherTarget(),
-                0,
-                &ref
-            )
-            if status == noErr, let ref {
-                registeredHotKeys[id] = (ref, shortcut)
-                successCount += 1
+            let status = registerOne(keyCode: keyCode, modifierFlags: modifierFlags, action: .app(shortcut))
+            if status == noErr {
+                appSuccess += 1
             } else {
                 failures.append("\(shortcut.name) (\(shortcut.formattedShortcut)): OSStatus \(status)")
             }
         }
 
+        for shortcut in boundWindows {
+            guard let keyCode = shortcut.keyCode, let modifierFlags = shortcut.modifierFlags else { continue }
+            let status = registerOne(keyCode: keyCode, modifierFlags: modifierFlags, action: .window(shortcut.action))
+            if status == noErr {
+                windowSuccess += 1
+            } else {
+                failures.append("\(shortcut.action.rawValue) (\(shortcut.formattedShortcut)): OSStatus \(status)")
+            }
+        }
+
         if failures.isEmpty {
-            AppLogger.shared.log("HotKeyManager: Registered \(successCount)/\(bound.count) shortcuts with no errors")
+            AppLogger.shared.log(
+                "HotKeyManager: Registered \(appSuccess)/\(boundApps.count) app shortcuts and " +
+                "\(windowSuccess)/\(boundWindows.count) window shortcuts with no errors"
+            )
         } else {
-            AppLogger.shared.log("HotKeyManager: Registered \(successCount)/\(bound.count) shortcuts; failures: \(failures.joined(separator: "; "))")
+            AppLogger.shared.log(
+                "HotKeyManager: Registered \(appSuccess)/\(boundApps.count) app shortcuts and " +
+                "\(windowSuccess)/\(boundWindows.count) window shortcuts; failures: \(failures.joined(separator: "; "))"
+            )
         }
     }
 
     private func handleHotKey(id: UInt32) {
         guard let entry = registeredHotKeys[id] else { return }
-        AppLogger.shared.log("HotKeyManager: Triggered \(entry.shortcut.name) (\(entry.shortcut.formattedShortcut))")
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.cancelHUDTimerAndDismiss()
-            AppLauncher.activateOrLaunch(entry.shortcut, toggleHideIfFrontmost: self.toggleHideIfFrontmost)
+        switch entry.action {
+        case .app(let shortcut):
+            AppLogger.shared.log("HotKeyManager: Triggered \(shortcut.name) (\(shortcut.formattedShortcut))")
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.cancelHUDTimerAndDismiss()
+                AppLauncher.activateOrLaunch(shortcut, toggleHideIfFrontmost: self.toggleHideIfFrontmost)
+            }
+        case .window(let action):
+            AppLogger.shared.log("HotKeyManager: Triggered window action \(action.rawValue)")
+            DispatchQueue.main.async { [weak self] in
+                self?.onWindowAction?(action)
+            }
         }
     }
 }
