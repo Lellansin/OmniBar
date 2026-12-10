@@ -1,31 +1,39 @@
 # OmniBar
 
-All-in-one macOS productivity bar combining fast keyboard-driven app switching (Manico-style), menu bar item collapsing (Vanilla-style), and an extensible foundation for Spotlight, AI Agent session search, and Alfred-like workflows.
+All-in-one macOS productivity utility combining a Spotlight/Alfred-style command launcher, keyboard-driven app switcher, Spectacle-compatible window manager, and Vanilla-style menu bar manager.
 
 ## Features
 
-- **Global App Switcher**: Instant `⌥ + Key` (or custom modifier + key) global hotkeys via Carbon `RegisterEventHotKey` (no Accessibility permissions required).
-- **Hold-Option HUD**: Hold `⌥` briefly to display a floating HUD of configured apps, their shortcut badges, and running indicators.
-- **Menu Bar Manager**: Collapsible menu bar separator (`omnibar_toggle` + `omnibar_separator`) with optional auto-hide timer.
-- **One-Click Migration**: Automatically imports existing configurations at runtime on your local machine from:
-  - **Manico** (`~/Library/Preferences/im.manico.Manico.plist` + `~/Library/Application Support/im.manico.Manico/Manico.sqlite`)
-  - **Vanilla** (`~/Library/Preferences/net.matthewpalmer.Vanilla.plist`)
-- **Privacy First**: All configuration stays locally in `~/Library/Application Support/OmniBar/config.json`.
+- **Spotlight & Command Launcher** (`⌘ Space`):
+  - Fuzzy application search across `/Applications`, `/System/Applications`, and `~/Applications`
+  - Live math calculator (`2 + 3 * 4`, `= (10 + 5) / 2`) with instant clipboard copy
+  - Custom commands: **Open URL** (`{query}` templates), **Shell Command** (`OMNIBAR_QUERY` + clipboard copy), **Open File / Folder**, and Alfred-style **Script Filter** (JSON array / `{"items": [...]}` / plain lines with exact-match ranking)
+- **Global App Switcher**:
+  - Instant `⌥ + Key` (or custom shortcut) app switching & launching via Carbon `RegisterEventHotKey` (no Accessibility permission required)
+  - Hold `⌥` briefly to display a floating app HUD with running indicators
+- **Window Management**:
+  - 18 Spectacle-compatible actions (halves with `1/2 → 2/3 → 1/3` cycling, fullscreen, center, quarters, thirds, multi-display proportional scaling, resize larger/smaller, per-app undo/redo)
+  - Requires macOS Accessibility permission
+- **Menu Bar Manager**:
+  - Collapsible menu bar separator (`omnibar_toggle` + `omnibar_separator`) with auto-hide timer
+  - MacBook Notch optimization: 0pt expanded separator width (revealed on `⌘` hold for `⌘ + Drag`) and **Compact** / **Ultra Compact** menu bar spacing presets
+- **Local Migration & Backup**:
+  - Reads local preferences at runtime from **Manico**, **Vanilla**, and **Spectacle** without storing personal data in the repository
+  - Unified local config at `~/Library/Application Support/OmniBar/config.json` with **Export / Import Config** and per-module toggles in **General** settings
 
-## Roadmap
-
-- Spotlight-style instant file & app launcher
-- AI Agent session search (Claude Code, Codex, Antigravity, etc.)
-- Alfred-like scriptable workflows & command palette
-
-## Build
+## Build & Test
 
 ```bash
 swift test
 ./scripts/build-app.sh
 ```
 
-The packaged `.app` bundle will be created at `dist/OmniBar.app`.
+The packaged bundle is written to `dist/OmniBar.app`. Pass `SIGN_IDENTITY="Apple Development: ..."` to sign with a persistent developer certificate.
+
+## Roadmap
+
+- AI Agent session search (Claude Code, Codex, Antigravity)
+- Scriptable workflow chaining & clipboard history integration
 
 ## License
 
