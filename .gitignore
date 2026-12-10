@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+dist/
+*.xcuserdata
+*.xcworkspace
+.DS_Store
+config.json
+*.sqlite*
+*.plist
+!Info.plist
