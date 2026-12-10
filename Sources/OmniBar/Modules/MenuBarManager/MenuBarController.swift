@@ -14,6 +14,11 @@ final class MenuBarController: NSObject {
     private(set) var isCollapsed: Bool = true
     private var autoHideTimer: Timer?
 
+    private var isCommandHeldForDrag: Bool = false
+    private var forceShowSeparatorForDrag: Bool = false
+    private var globalFlagsMonitor: Any?
+    private var localFlagsMonitor: Any?
+
     var onOpenSettings: (() -> Void)?
     var onShowHUD: (() -> Void)?
     var onReimport: (() -> Void)?
@@ -44,6 +49,7 @@ final class MenuBarController: NSObject {
         if toggleItem == nil || separatorItem == nil {
             setupItems(startCollapsed: config.startCollapsed)
         } else {
+            updateExpandedSeparatorAppearance()
             scheduleAutoHideIfNeeded()
         }
     }
@@ -69,6 +75,24 @@ final class MenuBarController: NSObject {
             )
             toggleItem.button?.toolTip = "OmniBar: Expand menu bar (Right-click for menu)"
         } else {
+            updateExpandedSeparatorAppearance()
+            toggleItem.button?.image = NSImage(
+                systemSymbolName: "chevron.left",
+                accessibilityDescription: "Collapse menu bar items"
+            )
+            toggleItem.button?.toolTip = "OmniBar: Collapse menu bar (Hold ⌘ to reveal & drag separator)"
+            scheduleAutoHideIfNeeded()
+        }
+    }
+
+    private func updateExpandedSeparatorAppearance() {
+        guard !isCollapsed, let separatorItem else { return }
+        let shouldHide = config.hideSeparatorWhenExpanded && !isCommandHeldForDrag && !forceShowSeparatorForDrag
+        if shouldHide {
+            separatorItem.length = 0
+            separatorItem.button?.image = nil
+            separatorItem.button?.title = ""
+        } else {
             separatorItem.length = 18
             let dotImage = NSImage(
                 systemSymbolName: "circle.fill",
@@ -77,12 +101,6 @@ final class MenuBarController: NSObject {
             let symbolConfig = NSImage.SymbolConfiguration(pointSize: 5, weight: .regular)
             separatorItem.button?.image = dotImage?.withSymbolConfiguration(symbolConfig)
             separatorItem.button?.title = ""
-            toggleItem.button?.image = NSImage(
-                systemSymbolName: "chevron.left",
-                accessibilityDescription: "Collapse menu bar items"
-            )
-            toggleItem.button?.toolTip = "OmniBar: Collapse menu bar (Right-click for menu)"
-            scheduleAutoHideIfNeeded()
         }
     }
 
@@ -103,17 +121,22 @@ final class MenuBarController: NSObject {
 
         self.separatorItem = sep
         self.toggleItem = toggle
+        installCommandMonitor()
         setCollapsed(startCollapsed)
 
         let defaults = UserDefaults.standard
         let tPos = defaults.object(forKey: "NSStatusItem Preferred Position \(Self.toggleAutosaveName)") ?? "auto"
         let sPos = defaults.object(forKey: "NSStatusItem Preferred Position \(Self.separatorAutosaveName)") ?? "auto"
-        AppLogger.shared.log("MenuBarController: Initialized status items (togglePos=\(tPos), separatorPos=\(sPos), collapsed=\(startCollapsed))")
+        AppLogger.shared.log(
+            "MenuBarController: Initialized status items (togglePos=\(tPos), separatorPos=\(sPos), " +
+            "collapsed=\(startCollapsed), hideSeparator=\(config.hideSeparatorWhenExpanded))"
+        )
     }
 
     private func teardownItems() {
         autoHideTimer?.invalidate()
         autoHideTimer = nil
+        removeCommandMonitor()
         if let toggleItem {
             NSStatusBar.system.removeStatusItem(toggleItem)
             self.toggleItem = nil
@@ -124,10 +147,53 @@ final class MenuBarController: NSObject {
         }
     }
 
+    private func installCommandMonitor() {
+        removeCommandMonitor()
+        globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let commandDown = event.modifierFlags.contains(.command)
+            Task { @MainActor [weak self] in
+                self?.handleCommandStateChanged(commandDown)
+            }
+        }
+        localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let commandDown = event.modifierFlags.contains(.command)
+            Task { @MainActor [weak self] in
+                self?.handleCommandStateChanged(commandDown)
+            }
+            return event
+        }
+    }
+
+    private func removeCommandMonitor() {
+        if let monitor = globalFlagsMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalFlagsMonitor = nil
+        }
+        if let monitor = localFlagsMonitor {
+            NSEvent.removeMonitor(monitor)
+            localFlagsMonitor = nil
+        }
+        isCommandHeldForDrag = false
+    }
+
+    private func handleCommandStateChanged(_ commandDown: Bool) {
+        guard isCommandHeldForDrag != commandDown else { return }
+        isCommandHeldForDrag = commandDown
+        guard !isCollapsed else { return }
+        updateExpandedSeparatorAppearance()
+        if commandDown {
+            autoHideTimer?.invalidate()
+            autoHideTimer = nil
+        } else {
+            scheduleAutoHideIfNeeded()
+        }
+    }
+
     private func scheduleAutoHideIfNeeded() {
         autoHideTimer?.invalidate()
         autoHideTimer = nil
-        guard !isCollapsed, config.autoHide, config.autoHideDelay > 0 else { return }
+        guard !isCollapsed, !isCommandHeldForDrag, !forceShowSeparatorForDrag,
+              config.autoHide, config.autoHideDelay > 0 else { return }
         autoHideTimer = Timer.scheduledTimer(withTimeInterval: config.autoHideDelay, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.setCollapsed(true)
@@ -154,6 +220,15 @@ final class MenuBarController: NSObject {
         let toggleMenuItem = NSMenuItem(title: toggleTitle, action: #selector(menuToggleAction), keyEquivalent: "")
         toggleMenuItem.target = self
         menu.addItem(toggleMenuItem)
+
+        let dragDotItem = NSMenuItem(
+            title: "Show Separator Dot (for ⌘-Drag)",
+            action: #selector(menuToggleSeparatorDot),
+            keyEquivalent: ""
+        )
+        dragDotItem.target = self
+        dragDotItem.state = forceShowSeparatorForDrag ? .on : .off
+        menu.addItem(dragDotItem)
 
         let hudItem = NSMenuItem(title: "Show App Switcher HUD", action: #selector(menuShowHUDAction), keyEquivalent: "")
         hudItem.target = self
@@ -190,6 +265,16 @@ final class MenuBarController: NSObject {
     @objc private func menuSettingsAction() { onOpenSettings?() }
     @objc private func menuReimportAction() { onReimport?() }
     @objc private func menuQuitAction() { onQuit?() }
+
+    @objc private func menuToggleSeparatorDot() {
+        forceShowSeparatorForDrag.toggle()
+        if forceShowSeparatorForDrag && isCollapsed {
+            setCollapsed(false)
+        } else {
+            updateExpandedSeparatorAppearance()
+            scheduleAutoHideIfNeeded()
+        }
+    }
 
     @objc private func menuToggleLaunchAtLogin() {
         do {

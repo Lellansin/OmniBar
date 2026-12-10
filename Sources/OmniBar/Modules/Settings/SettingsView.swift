@@ -677,9 +677,66 @@ private struct MenuBarSettingsPane: View {
                 }
             }
 
+            SettingsCard("Notch & Spacing Optimization") {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let rightWidth = MenuBarSpacingManager.notchRightSpaceWidth() {
+                        Text("Notch display detected — \(Int(rightWidth))pt available to the right of the camera.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Standard display menu bar layout.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Divider()
+
+                    Toggle("Hide separator dot when expanded (0pt width)", isOn: $appState.config.menuBar.hideSeparatorWhenExpanded)
+                        .onChange(of: appState.config.menuBar.hideSeparatorWhenExpanded) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Icon Spacing Preset")
+                            .font(.system(size: 12, weight: .medium))
+
+                        Picker(
+                            "",
+                            selection: Binding(
+                                get: { appState.config.menuBar.spacingPreset },
+                                set: { appState.applyMenuBarSpacing($0, refreshNow: true) }
+                            )
+                        ) {
+                            ForEach(MenuBarSpacingPreset.allCases) { preset in
+                                Text(preset.displayName).tag(preset)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+
+                        Text("Tightens macOS menu bar icon padding so more icons fit beside the MacBook camera notch.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button("Apply & Refresh Menu Bar") {
+                            appState.applyMenuBarSpacing(appState.config.menuBar.spacingPreset, refreshNow: true)
+                        }
+                        if let status = appState.menuBarStatusMessage {
+                            Text(status)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+
             SettingsCard("Tips") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Hold ⌘ and drag the toggle chevron (`›`) and separator dot (`•`) in your menu bar to choose which icons are hidden when collapsed. Right-click the chevron for quick actions.")
+                    Text("Hold ⌘ in the menu bar to temporarily reveal the separator dot (`•`), then ⌘ + drag it or the chevron (`›`) to set which icons hide when collapsed.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
 

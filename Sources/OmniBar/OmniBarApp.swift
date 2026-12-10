@@ -8,6 +8,7 @@ final class OmniBarAppState: ObservableObject {
     @Published var config: OmniBarConfig
     @Published var migrationStatusMessage: String?
     @Published var configStatusMessage: String?
+    @Published var menuBarStatusMessage: String?
     @Published var isAccessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
     @Published var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
 
@@ -16,6 +17,7 @@ final class OmniBarAppState: ObservableObject {
     private let menuBarController = MenuBarController()
     private let windowManager = WindowManager()
     private lazy var settingsController = SettingsWindowController(appState: self)
+    private var shouldForceApplyImportedPositions = false
 
     var configFileURL: URL { store.configURL }
 
@@ -44,7 +46,9 @@ final class OmniBarAppState: ObservableObject {
                 "\(loaded.windowManager.shortcuts.filter(\.isBound).count) window shortcuts)"
             )
         } else {
-            self.config = Self.buildInitialMigratedConfig()
+            let initial = Self.buildInitialMigratedConfig()
+            self.config = initial
+            self.shouldForceApplyImportedPositions = initial.importedFromVanilla
             do {
                 try store.save(self.config)
                 AppLogger.shared.log("Saved initial migrated config to \(store.configURL.path)")
@@ -77,13 +81,26 @@ final class OmniBarAppState: ObservableObject {
         isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         hotKeyManager.apply(config: config)
+        let forcePositions = shouldForceApplyImportedPositions
+        shouldForceApplyImportedPositions = false
         menuBarController.apply(
             config: config.menuBar,
-            forceApplyPreferredPositions: config.importedFromVanilla
+            forceApplyPreferredPositions: forcePositions
         )
     }
 
+    private func syncLiveMenuBarPositionsIntoConfig() {
+        let defaults = UserDefaults.standard
+        if let t = defaults.object(forKey: "NSStatusItem Preferred Position \(MenuBarController.toggleAutosaveName)") as? NSNumber {
+            config.menuBar.togglePreferredPosition = t.doubleValue
+        }
+        if let sep = defaults.object(forKey: "NSStatusItem Preferred Position \(MenuBarController.separatorAutosaveName)") as? NSNumber {
+            config.menuBar.separatorPreferredPosition = sep.doubleValue
+        }
+    }
+
     func saveAndApplyConfig() {
+        syncLiveMenuBarPositionsIntoConfig()
         do {
             try store.save(config)
         } catch {
@@ -107,6 +124,7 @@ final class OmniBarAppState: ObservableObject {
     }
 
     func exportConfig(to url: URL) {
+        syncLiveMenuBarPositionsIntoConfig()
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -163,6 +181,21 @@ final class OmniBarAppState: ObservableObject {
 
     func toggleMenuBar() {
         menuBarController.toggleCollapsed()
+    }
+
+    func applyMenuBarSpacing(_ preset: MenuBarSpacingPreset, refreshNow: Bool = true) {
+        config.menuBar.spacingPreset = preset
+        do {
+            try store.save(config)
+        } catch {
+            AppLogger.shared.log("Config save failed: \(error.localizedDescription)")
+        }
+        MenuBarSpacingManager.apply(preset: preset, refreshMenuBar: refreshNow)
+        if refreshNow {
+            menuBarStatusMessage = "Applied \(preset.displayName) spacing and refreshed menu bar."
+        } else {
+            menuBarStatusMessage = "Applied \(preset.displayName) spacing."
+        }
     }
 
     func openSettings() {

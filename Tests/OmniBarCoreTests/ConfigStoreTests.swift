@@ -54,5 +54,7 @@ final class ConfigStoreTests: XCTestCase {
         """
         let decoded = try JSONDecoder().decode(OmniBarConfig.self, from: XCTUnwrap(legacyJSON.data(using: .utf8)))
         XCTAssertTrue(decoded.appSwitcherEnabled)
+        XCTAssertTrue(decoded.menuBar.hideSeparatorWhenExpanded)
+        XCTAssertEqual(decoded.menuBar.spacingPreset, .systemDefault)
     }
 }
