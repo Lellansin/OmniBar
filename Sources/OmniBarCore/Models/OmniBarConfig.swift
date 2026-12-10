@@ -6,6 +6,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
     public var shortcuts: [AppShortcut]
     public var menuBar: MenuBarConfig
     public var windowManager: WindowManagerConfig
+    public var launcher: LauncherConfig
     public var hudEnabled: Bool
     public var hudHoldDelayMs: Int
     public var toggleHideIfFrontmost: Bool
@@ -19,6 +20,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
         shortcuts: [AppShortcut] = [],
         menuBar: MenuBarConfig = MenuBarConfig(),
         windowManager: WindowManagerConfig = WindowManagerConfig(),
+        launcher: LauncherConfig = LauncherConfig(),
         hudEnabled: Bool = true,
         hudHoldDelayMs: Int = 180,
         toggleHideIfFrontmost: Bool = true,
@@ -31,6 +33,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
         self.shortcuts = shortcuts
         self.menuBar = menuBar
         self.windowManager = windowManager
+        self.launcher = launcher
         self.hudEnabled = hudEnabled
         self.hudHoldDelayMs = hudHoldDelayMs
         self.toggleHideIfFrontmost = toggleHideIfFrontmost
@@ -46,6 +49,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
         self.shortcuts = try container.decodeIfPresent([AppShortcut].self, forKey: .shortcuts) ?? []
         self.menuBar = try container.decodeIfPresent(MenuBarConfig.self, forKey: .menuBar) ?? MenuBarConfig()
         self.windowManager = try container.decodeIfPresent(WindowManagerConfig.self, forKey: .windowManager) ?? WindowManagerConfig()
+        self.launcher = try container.decodeIfPresent(LauncherConfig.self, forKey: .launcher) ?? LauncherConfig()
         self.hudEnabled = try container.decodeIfPresent(Bool.self, forKey: .hudEnabled) ?? true
         self.hudHoldDelayMs = try container.decodeIfPresent(Int.self, forKey: .hudHoldDelayMs) ?? 180
         self.toggleHideIfFrontmost = try container.decodeIfPresent(Bool.self, forKey: .toggleHideIfFrontmost) ?? true

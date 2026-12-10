@@ -16,6 +16,8 @@ final class OmniBarAppState: ObservableObject {
     private let hotKeyManager = HotKeyManager()
     private let menuBarController = MenuBarController()
     private let windowManager = WindowManager()
+    private let appIndex = AppIndex()
+    private let launcherController = LauncherWindowController()
     private lazy var settingsController = SettingsWindowController(appState: self)
     private var shouldForceApplyImportedPositions = false
 
@@ -57,12 +59,45 @@ final class OmniBarAppState: ObservableObject {
             }
         }
 
-        hotKeyManager.onWindowAction = { [weak self] action in
+        launcherController.configProvider = { [weak self] in
+            self?.config ?? OmniBarConfig()
+        }
+        launcherController.appsProvider = { [weak self] in
+            self?.appIndex.apps ?? []
+        }
+        launcherController.onBuiltInAction = { [weak self] builtIn in
+            guard let self else { return }
+            switch builtIn {
+            case .openSettings:
+                self.openSettings()
+            case .toggleMenuBar:
+                self.toggleMenuBar()
+            case .showSwitcherHUD:
+                self.showHUD()
+            case .refreshAppIndex:
+                self.appIndex.refresh()
+            case .quitOmniBar:
+                NSApp.terminate(nil)
+            }
+        }
+        launcherController.onWindowAction = { [weak self] action in
             guard let self else { return }
             self.isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
             self.windowManager.perform(action, config: self.config.windowManager)
         }
 
+        hotKeyManager.onWindowAction = { [weak self] action in
+            guard let self else { return }
+            self.isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
+            self.windowManager.perform(action, config: self.config.windowManager)
+        }
+        hotKeyManager.onLauncherToggle = { [weak self] in
+            self?.toggleLauncher()
+        }
+
+        menuBarController.onOpenLauncher = { [weak self] in
+            self?.toggleLauncher()
+        }
         menuBarController.onOpenSettings = { [weak self] in
             self?.openSettings()
         }
@@ -80,6 +115,7 @@ final class OmniBarAppState: ObservableObject {
     func start() {
         isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        appIndex.refresh()
         hotKeyManager.apply(config: config)
         let forcePositions = shouldForceApplyImportedPositions
         shouldForceApplyImportedPositions = false
@@ -179,6 +215,31 @@ final class OmniBarAppState: ObservableObject {
         hotKeyManager.showHUDNow()
     }
 
+    func toggleLauncher() {
+        guard config.launcher.enabled else { return }
+        if appIndex.apps.isEmpty {
+            appIndex.refresh()
+        }
+        launcherController.toggle()
+    }
+
+    func addCustomCommand(_ command: CustomCommand) {
+        config.launcher.customCommands.append(command)
+        saveAndApplyConfig()
+    }
+
+    func updateCustomCommand(_ command: CustomCommand) {
+        if let idx = config.launcher.customCommands.firstIndex(where: { $0.id == command.id }) {
+            config.launcher.customCommands[idx] = command
+            saveAndApplyConfig()
+        }
+    }
+
+    func removeCustomCommand(id: UUID) {
+        config.launcher.customCommands.removeAll { $0.id == id }
+        saveAndApplyConfig()
+    }
+
     func toggleMenuBar() {
         menuBarController.toggleCollapsed()
     }
@@ -273,10 +334,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appState: OmniBarAppState?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
         let state = OmniBarAppState()
         self.appState = state
         state.start()
         AppLogger.shared.log("OmniBar started")
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit OmniBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     func applicationWillTerminate(_ notification: Notification) {

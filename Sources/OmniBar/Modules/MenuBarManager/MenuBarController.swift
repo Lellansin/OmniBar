@@ -19,6 +19,7 @@ final class MenuBarController: NSObject {
     private var globalFlagsMonitor: Any?
     private var localFlagsMonitor: Any?
 
+    var onOpenLauncher: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onShowHUD: (() -> Void)?
     var onReimport: (() -> Void)?
@@ -216,6 +217,10 @@ final class MenuBarController: NSObject {
     private func showContextMenu(from button: NSStatusBarButton) {
         let menu = NSMenu()
 
+        let launcherItem = NSMenuItem(title: "Open Launcher", action: #selector(menuOpenLauncherAction), keyEquivalent: "")
+        launcherItem.target = self
+        menu.addItem(launcherItem)
+
         let toggleTitle = isCollapsed ? "Expand Menu Bar Items" : "Collapse Menu Bar Items"
         let toggleMenuItem = NSMenuItem(title: toggleTitle, action: #selector(menuToggleAction), keyEquivalent: "")
         toggleMenuItem.target = self
@@ -260,6 +265,7 @@ final class MenuBarController: NSObject {
         toggleItem?.menu = nil
     }
 
+    @objc private func menuOpenLauncherAction() { onOpenLauncher?() }
     @objc private func menuToggleAction() { toggleCollapsed() }
     @objc private func menuShowHUDAction() { onShowHUD?() }
     @objc private func menuSettingsAction() { onOpenSettings?() }

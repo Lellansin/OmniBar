@@ -1,0 +1,205 @@
+import AppKit
+import OmniBarCore
+import SwiftUI
+
+struct LauncherView: View {
+    @ObservedObject var viewModel: LauncherViewModel
+    @FocusState private var isSearchFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                TextField("Search apps, commands, math, or web...", text: $viewModel.query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 20, weight: .regular))
+                    .focused($isSearchFocused)
+
+                if !viewModel.query.isEmpty {
+                    Button {
+                        viewModel.query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 15)
+
+            Divider()
+
+            if let toast = viewModel.statusToast {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(toast)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(Color.green.opacity(0.12))
+                Divider()
+            }
+
+            if viewModel.results.isEmpty {
+                VStack(spacing: 6) {
+                    Text("No matching commands or apps")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
+                                LauncherResultRow(
+                                    item: item,
+                                    index: index,
+                                    isSelected: index == viewModel.selectedIndex
+                                )
+                                .id(item.id)
+                                .onTapGesture {
+                                    viewModel.selectedIndex = index
+                                    viewModel.executeSelected()
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 8)
+                    }
+                    .frame(maxHeight: 380)
+                    .onChange(of: viewModel.selectedIndex) { _, newIdx in
+                        if viewModel.results.indices.contains(newIdx) {
+                            withAnimation(.easeOut(duration: 0.08)) {
+                                proxy.scrollTo(viewModel.results[newIdx].id, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 16) {
+                FooterHint(keys: "↩", label: "Run")
+                FooterHint(keys: "↑↓", label: "Navigate")
+                FooterHint(keys: "⌘1-9", label: "Quick Run")
+                FooterHint(keys: "⎋", label: "Close")
+                Spacer()
+                Text("OmniBar Launcher")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(0.03))
+        }
+        .frame(width: 680)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .onAppear {
+            isSearchFocused = true
+        }
+        .onChange(of: viewModel.focusNonce) { _, _ in
+            isSearchFocused = true
+        }
+    }
+}
+
+private struct LauncherResultRow: View {
+    let item: LauncherItem
+    let index: Int
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            rowIcon
+                .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(item.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer()
+
+            Text(item.badge)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(0.08))
+                .clipShape(Capsule())
+
+            if index < 9 {
+                Text("⌘\(index + 1)")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 28, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var rowIcon: some View {
+        switch item.icon {
+        case .app(let path):
+            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+        case .symbol(let name, let color):
+            Image(systemName: name)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 28, height: 28)
+                .background(color.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+    }
+}
+
+private struct FooterHint: View {
+    let keys: String
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(keys)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Color.primary.opacity(0.09))
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+    }
+}

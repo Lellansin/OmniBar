@@ -9,6 +9,7 @@ final class HotKeyManager {
     private enum RegisteredAction {
         case app(AppShortcut)
         case window(WindowAction)
+        case launcherToggle
     }
 
     private var eventHandlerRef: EventHandlerRef?
@@ -18,11 +19,13 @@ final class HotKeyManager {
     private var appSwitcherEnabled = true
     private var shortcuts: [AppShortcut] = []
     private var windowManagerConfig: WindowManagerConfig = WindowManagerConfig()
+    private var launcherConfig: LauncherConfig = LauncherConfig()
     private var hudEnabled = true
     private var hudHoldDelayMs = 180
     private var toggleHideIfFrontmost = true
 
     var onWindowAction: ((WindowAction) -> Void)?
+    var onLauncherToggle: (() -> Void)?
 
     private let hudWindow = SwitcherHUDWindow()
     private var globalFlagsMonitor: Any?
@@ -51,6 +54,7 @@ final class HotKeyManager {
         self.appSwitcherEnabled = config.appSwitcherEnabled
         self.shortcuts = config.shortcuts
         self.windowManagerConfig = config.windowManager
+        self.launcherConfig = config.launcher
         self.hudEnabled = config.hudEnabled
         self.hudHoldDelayMs = config.hudHoldDelayMs
         self.toggleHideIfFrontmost = config.toggleHideIfFrontmost
@@ -177,7 +181,20 @@ final class HotKeyManager {
 
         var appSuccess = 0
         var windowSuccess = 0
+        var launcherStatus = "disabled"
         var failures: [String] = []
+
+        if launcherConfig.enabled,
+           let lCode = launcherConfig.toggleKeyCode,
+           let lMods = launcherConfig.toggleModifierFlags {
+            let status = registerOne(keyCode: lCode, modifierFlags: lMods, action: .launcherToggle)
+            if status == noErr {
+                launcherStatus = "ok(\(launcherConfig.formattedShortcut))"
+            } else {
+                launcherStatus = "err(\(status))"
+                failures.append("Launcher (\(launcherConfig.formattedShortcut)): OSStatus \(status)")
+            }
+        }
 
         for shortcut in boundApps {
             guard let keyCode = shortcut.keyCode, let modifierFlags = shortcut.modifierFlags else { continue }
@@ -201,12 +218,12 @@ final class HotKeyManager {
 
         if failures.isEmpty {
             AppLogger.shared.log(
-                "HotKeyManager: Registered \(appSuccess)/\(boundApps.count) app shortcuts and " +
+                "HotKeyManager: Registered launcher=\(launcherStatus), \(appSuccess)/\(boundApps.count) app shortcuts, " +
                 "\(windowSuccess)/\(boundWindows.count) window shortcuts with no errors"
             )
         } else {
             AppLogger.shared.log(
-                "HotKeyManager: Registered \(appSuccess)/\(boundApps.count) app shortcuts and " +
+                "HotKeyManager: Registered launcher=\(launcherStatus), \(appSuccess)/\(boundApps.count) app shortcuts, " +
                 "\(windowSuccess)/\(boundWindows.count) window shortcuts; failures: \(failures.joined(separator: "; "))"
             )
         }
@@ -226,6 +243,11 @@ final class HotKeyManager {
             AppLogger.shared.log("HotKeyManager: Triggered window action \(action.rawValue)")
             DispatchQueue.main.async { [weak self] in
                 self?.onWindowAction?(action)
+            }
+        case .launcherToggle:
+            AppLogger.shared.log("HotKeyManager: Triggered Launcher toggle")
+            DispatchQueue.main.async { [weak self] in
+                self?.onLauncherToggle?()
             }
         }
     }
