@@ -15,6 +15,7 @@ final class HotKeyManager {
     private var registeredHotKeys: [UInt32: (ref: EventHotKeyRef, action: RegisteredAction)] = [:]
     private var nextId: UInt32 = 1
 
+    private var appSwitcherEnabled = true
     private var shortcuts: [AppShortcut] = []
     private var windowManagerConfig: WindowManagerConfig = WindowManagerConfig()
     private var hudEnabled = true
@@ -47,15 +48,20 @@ final class HotKeyManager {
     }
 
     func apply(config: OmniBarConfig) {
+        self.appSwitcherEnabled = config.appSwitcherEnabled
         self.shortcuts = config.shortcuts
         self.windowManagerConfig = config.windowManager
         self.hudEnabled = config.hudEnabled
         self.hudHoldDelayMs = config.hudHoldDelayMs
         self.toggleHideIfFrontmost = config.toggleHideIfFrontmost
+        if !appSwitcherEnabled || !hudEnabled {
+            cancelHUDTimerAndDismiss()
+        }
         reregisterShortcuts()
     }
 
     func showHUDNow() {
+        guard appSwitcherEnabled else { return }
         hudWindow.show(shortcuts: shortcuts) { [weak self] shortcut in
             guard let self else { return }
             AppLauncher.activateOrLaunch(shortcut, toggleHideIfFrontmost: self.toggleHideIfFrontmost)
@@ -110,7 +116,7 @@ final class HotKeyManager {
     }
 
     private func handleFlagsChanged(_ event: NSEvent) {
-        guard hudEnabled else {
+        guard appSwitcherEnabled && hudEnabled else {
             cancelHUDTimerAndDismiss()
             return
         }
@@ -166,7 +172,7 @@ final class HotKeyManager {
 
     private func reregisterShortcuts() {
         unregisterAll()
-        let boundApps = shortcuts.filter(\.isBound)
+        let boundApps = appSwitcherEnabled ? shortcuts.filter(\.isBound) : []
         let boundWindows = windowManagerConfig.enabled ? windowManagerConfig.shortcuts.filter(\.isBound) : []
 
         var appSuccess = 0

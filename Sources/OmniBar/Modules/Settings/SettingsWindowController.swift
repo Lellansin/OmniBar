@@ -10,8 +10,9 @@ final class SettingsWindowController: NSWindowController {
         let hostingController = NSHostingController(rootView: SettingsView(appState: appState))
         let window = NSWindow(contentViewController: hostingController)
         window.title = "OmniBar Settings"
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.setContentSize(NSSize(width: 680, height: 500))
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.setContentSize(NSSize(width: 760, height: 540))
+        window.minSize = NSSize(width: 700, height: 480)
         window.center()
         super.init(window: window)
     }

@@ -3,110 +3,528 @@ import OmniBarCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct SettingsView: View {
-    @ObservedObject var appState: OmniBarAppState
+private enum SettingsSection: String, CaseIterable, Identifiable {
+    case general
+    case appSwitcher
+    case windows
+    case menuBar
+    case migration
+    case extensions
 
-    var body: some View {
-        TabView {
-            ShortcutsSettingsTab(appState: appState)
-                .tabItem {
-                    Label("Shortcuts", systemImage: "keyboard")
-                }
+    var id: String { rawValue }
 
-            WindowManagerSettingsTab(appState: appState)
-                .tabItem {
-                    Label("Windows", systemImage: "macwindow.on.rectangle")
-                }
-
-            MenuBarSettingsTab(appState: appState)
-                .tabItem {
-                    Label("Menu Bar", systemImage: "menubar.rectangle")
-                }
-
-            MigrationSettingsTab(appState: appState)
-                .tabItem {
-                    Label("Migration", systemImage: "arrow.triangle.2.circlepath")
-                }
-
-            RoadmapSettingsTab()
-                .tabItem {
-                    Label("Extensions", systemImage: "sparkles")
-                }
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .appSwitcher: return "App Switcher"
+        case .windows: return "Windows"
+        case .menuBar: return "Menu Bar"
+        case .migration: return "Migration"
+        case .extensions: return "Extensions"
         }
-        .padding(16)
-        .frame(width: 680, height: 500)
+    }
+
+    var icon: String {
+        switch self {
+        case .general: return "slider.horizontal.3"
+        case .appSwitcher: return "keyboard"
+        case .windows: return "macwindow.on.rectangle"
+        case .menuBar: return "menubar.rectangle"
+        case .migration: return "arrow.triangle.2.circlepath"
+        case .extensions: return "sparkles"
+        }
     }
 }
 
-private struct ShortcutsSettingsTab: View {
+struct SettingsView: View {
+    @ObservedObject var appState: OmniBarAppState
+    @State private var selectedSection: SettingsSection = .general
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            detailPane
+        }
+        .frame(minWidth: 700, minHeight: 480)
+        .onAppear {
+            appState.refreshAccessibilityStatus()
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: "command.square.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("OmniBar")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("v0.1.0")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 16)
+            .padding(.bottom, 10)
+
+            ForEach(SettingsSection.allCases) { section in
+                SidebarRow(
+                    title: section.title,
+                    icon: section.icon,
+                    isSelected: selectedSection == section,
+                    isDisabledBadge: isSectionDisabled(section)
+                ) {
+                    selectedSection = section
+                }
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 192)
+        .background(Color.primary.opacity(0.025))
+    }
+
+    private func isSectionDisabled(_ section: SettingsSection) -> Bool {
+        switch section {
+        case .appSwitcher: return !appState.config.appSwitcherEnabled
+        case .windows: return !appState.config.windowManager.enabled
+        case .menuBar: return !appState.config.menuBar.enabled
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var detailPane: some View {
+        Group {
+            switch selectedSection {
+            case .general:
+                GeneralSettingsPane(appState: appState)
+            case .appSwitcher:
+                AppSwitcherSettingsPane(appState: appState)
+            case .windows:
+                WindowsSettingsPane(appState: appState)
+            case .menuBar:
+                MenuBarSettingsPane(appState: appState)
+            case .migration:
+                MigrationSettingsPane(appState: appState)
+            case .extensions:
+                ExtensionsSettingsPane()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct SidebarRow: View {
+    let title: String
+    let icon: String
+    let isSelected: Bool
+    let isDisabledBadge: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+
+                Text(title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                if isDisabledBadge {
+                    Text("Off")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.primary.opacity(0.08))
+                        .clipShape(Capsule())
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct SettingsPageContainer<HeaderAccessory: View, Content: View>: View {
+    let title: String
+    let subtitle: String
+    @ViewBuilder let headerAccessory: () -> HeaderAccessory
+    @ViewBuilder let content: () -> Content
+
+    init(
+        title: String,
+        subtitle: String,
+        @ViewBuilder headerAccessory: @escaping () -> HeaderAccessory = { EmptyView() },
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.headerAccessory = headerAccessory
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 18, weight: .semibold))
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                headerAccessory()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    content()
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
+            }
+        }
+    }
+}
+
+private struct SettingsCard<Content: View>: View {
+    let title: String?
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+        }
+    }
+}
+
+private struct GeneralSettingsPane: View {
     @ObservedObject var appState: OmniBarAppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("App Switcher Shortcuts")
-                    .font(.headline)
-                Spacer()
-                Button("Add App...") {
-                    addApplication()
-                }
-            }
-
-            List {
-                ForEach($appState.config.shortcuts) { $shortcut in
-                    HStack(spacing: 12) {
-                        Image(nsImage: AppLauncher.icon(for: shortcut))
-                            .resizable()
-                            .frame(width: 24, height: 24)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(shortcut.name)
-                                .font(.system(size: 13, weight: .medium))
-                            Text(shortcut.appPath.isEmpty ? (shortcut.bundleIdentifier ?? "") : shortcut.appPath)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-
-                        Spacer()
-
-                        KeyRecorderView(
-                            keyCode: $shortcut.keyCode,
-                            modifierFlags: $shortcut.modifierFlags,
-                            keyDisplay: $shortcut.keyDisplay
-                        ) {
+        SettingsPageContainer(
+            title: "General",
+            subtitle: "Manage active OmniBar modules, system permissions, and configuration backup"
+        ) {
+            SettingsCard("Modules") {
+                ModuleToggleRow(
+                    icon: "keyboard",
+                    title: "App Switcher",
+                    subtitle: "Global ⌥ + Key app launching and hold-⌥ HUD",
+                    isOn: Binding(
+                        get: { appState.config.appSwitcherEnabled },
+                        set: {
+                            appState.config.appSwitcherEnabled = $0
                             appState.saveAndApplyConfig()
                         }
-                        .frame(width: 110, height: 26)
+                    )
+                )
 
-                        Button(role: .destructive) {
-                            appState.removeShortcut(id: shortcut.id)
-                        } label: {
-                            Image(systemName: "trash")
+                Divider().padding(.vertical, 8)
+
+                ModuleToggleRow(
+                    icon: "macwindow.on.rectangle",
+                    title: "Window Management",
+                    subtitle: "Spectacle-compatible snapping, halves/thirds, and multi-display moves",
+                    isOn: Binding(
+                        get: { appState.config.windowManager.enabled },
+                        set: {
+                            appState.config.windowManager.enabled = $0
+                            appState.saveAndApplyConfig()
                         }
-                        .buttonStyle(.borderless)
+                    )
+                )
+
+                Divider().padding(.vertical, 8)
+
+                ModuleToggleRow(
+                    icon: "menubar.rectangle",
+                    title: "Menu Bar Manager",
+                    subtitle: "Collapsible menu bar separator with auto-hide timer",
+                    isOn: Binding(
+                        get: { appState.config.menuBar.enabled },
+                        set: {
+                            appState.config.menuBar.enabled = $0
+                            appState.saveAndApplyConfig()
+                        }
+                    )
+                )
+            }
+
+            SettingsCard("System") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Launch at Login")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Automatically start OmniBar when you log in")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 2)
+                    Spacer()
+                    Toggle(
+                        "",
+                        isOn: Binding(
+                            get: { appState.launchAtLogin },
+                            set: { appState.setLaunchAtLogin($0) }
+                        )
+                    )
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+
+                Divider().padding(.vertical, 8)
+
+                HStack(spacing: 10) {
+                    Image(systemName: appState.isAccessibilityTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(appState.isAccessibilityTrusted ? .green : .orange)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Accessibility Permission")
+                            .font(.system(size: 13, weight: .medium))
+                        Text(
+                            appState.isAccessibilityTrusted
+                            ? "Granted — Window Management can resize and move app windows"
+                            : "Required for Window Management to move and resize windows"
+                        )
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    if !appState.isAccessibilityTrusted {
+                        Button("Grant Access") {
+                            appState.requestAccessibilityPermission()
+                        }
+                    }
+
+                    Button("Refresh") {
+                        appState.refreshAccessibilityStatus()
+                    }
                 }
             }
-            .listStyle(.bordered)
 
-            HStack(spacing: 20) {
-                Toggle("Hide app if already frontmost", isOn: $appState.config.toggleHideIfFrontmost)
-                    .onChange(of: appState.config.toggleHideIfFrontmost) { _, _ in
-                        appState.saveAndApplyConfig()
+            SettingsCard("Configuration") {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Local Config File")
+                            .font(.system(size: 13, weight: .medium))
+                        Text(appState.configFileURL.path)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
 
-                Toggle("Hold ⌥ to show HUD", isOn: $appState.config.hudEnabled)
-                    .onChange(of: appState.config.hudEnabled) { _, _ in
-                        appState.saveAndApplyConfig()
+                    HStack(spacing: 10) {
+                        Button("Export Config...") {
+                            exportConfig()
+                        }
+                        Button("Import Config...") {
+                            importConfig()
+                        }
+                        Button("Reveal in Finder") {
+                            appState.revealConfigInFinder()
+                        }
+                        Spacer()
                     }
 
-                Spacer()
+                    if let status = appState.configStatusMessage {
+                        Text(status)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
 
-                Button("Preview HUD") {
-                    appState.showHUD()
+    private func exportConfig() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "omnibar-config.json"
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            appState.exportConfig(to: url)
+        }
+    }
+
+    private func importConfig() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            appState.importConfig(from: url)
+        }
+    }
+}
+
+private struct ModuleToggleRow: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .frame(width: 22)
+                .foregroundStyle(.tint)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+    }
+}
+
+private struct AppSwitcherSettingsPane: View {
+    @ObservedObject var appState: OmniBarAppState
+
+    var body: some View {
+        SettingsPageContainer(
+            title: "App Switcher",
+            subtitle: "Launch or switch apps with global shortcuts (Manico-compatible)"
+        ) {
+            Button("Add App...") {
+                addApplication()
+            }
+        } content: {
+            SettingsCard("Behavior") {
+                HStack(spacing: 20) {
+                    Toggle("Enable App Switcher", isOn: $appState.config.appSwitcherEnabled)
+                        .onChange(of: appState.config.appSwitcherEnabled) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    Toggle("Hide if frontmost", isOn: $appState.config.toggleHideIfFrontmost)
+                        .onChange(of: appState.config.toggleHideIfFrontmost) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    Toggle("Hold ⌥ HUD", isOn: $appState.config.hudEnabled)
+                        .onChange(of: appState.config.hudEnabled) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    Spacer()
+
+                    Button("Preview HUD") {
+                        appState.showHUD()
+                    }
+                    .disabled(!appState.config.appSwitcherEnabled)
+                }
+            }
+
+            SettingsCard("Application Shortcuts (\(appState.config.shortcuts.count))") {
+                if appState.config.shortcuts.isEmpty {
+                    Text("No applications configured. Click \"Add App...\" to add one.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 8)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(appState.config.shortcuts.enumerated()), id: \.element.id) { index, _ in
+                            HStack(spacing: 12) {
+                                Image(nsImage: AppLauncher.icon(for: appState.config.shortcuts[index]))
+                                    .resizable()
+                                    .frame(width: 24, height: 24)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(appState.config.shortcuts[index].name)
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text(
+                                        appState.config.shortcuts[index].appPath.isEmpty
+                                        ? (appState.config.shortcuts[index].bundleIdentifier ?? "")
+                                        : appState.config.shortcuts[index].appPath
+                                    )
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                }
+
+                                Spacer()
+
+                                KeyRecorderView(
+                                    keyCode: $appState.config.shortcuts[index].keyCode,
+                                    modifierFlags: $appState.config.shortcuts[index].modifierFlags,
+                                    keyDisplay: $appState.config.shortcuts[index].keyDisplay
+                                ) {
+                                    appState.saveAndApplyConfig()
+                                }
+                                .frame(width: 112, height: 26)
+
+                                Button(role: .destructive) {
+                                    appState.removeShortcut(id: appState.config.shortcuts[index].id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.vertical, 6)
+
+                            if index < appState.config.shortcuts.count - 1 {
+                                Divider()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -136,161 +554,188 @@ private struct ShortcutsSettingsTab: View {
     }
 }
 
-private struct MenuBarSettingsTab: View {
+private struct WindowsSettingsPane: View {
     @ObservedObject var appState: OmniBarAppState
 
     var body: some View {
-        Form {
-            Section("Menu Bar Collapsing (Vanilla-Compatible)") {
-                Toggle("Enable Menu Bar Manager", isOn: $appState.config.menuBar.enabled)
-                    .onChange(of: appState.config.menuBar.enabled) { _, _ in
-                        appState.saveAndApplyConfig()
+        SettingsPageContainer(
+            title: "Windows",
+            subtitle: "Move, snap, and resize windows across displays (Spectacle-compatible)"
+        ) {
+            SettingsCard("Behavior & Permissions") {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: appState.isAccessibilityTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                            .foregroundStyle(appState.isAccessibilityTrusted ? .green : .orange)
+                        Text(
+                            appState.isAccessibilityTrusted
+                            ? "Accessibility permission granted"
+                            : "Accessibility permission required to resize & move windows"
+                        )
+                        .font(.system(size: 12))
+                        Spacer()
+                        if !appState.isAccessibilityTrusted {
+                            Button("Grant Access") {
+                                appState.requestAccessibilityPermission()
+                            }
+                            .controlSize(.small)
+                        }
+                        Button("Refresh") {
+                            appState.refreshAccessibilityStatus()
+                        }
+                        .controlSize(.small)
                     }
 
-                Toggle("Start collapsed at launch", isOn: $appState.config.menuBar.startCollapsed)
-                    .onChange(of: appState.config.menuBar.startCollapsed) { _, _ in
-                        appState.saveAndApplyConfig()
-                    }
+                    Divider()
 
-                Toggle("Automatically re-collapse after delay", isOn: $appState.config.menuBar.autoHide)
-                    .onChange(of: appState.config.menuBar.autoHide) { _, _ in
-                        appState.saveAndApplyConfig()
-                    }
-
-                HStack {
-                    Text("Auto-hide delay: \(Int(appState.config.menuBar.autoHideDelay))s")
-                    Slider(value: $appState.config.menuBar.autoHideDelay, in: 3...30, step: 1) { _ in
-                        appState.saveAndApplyConfig()
+                    HStack(spacing: 24) {
+                        Toggle("Enable Window Management", isOn: $appState.config.windowManager.enabled)
+                            .onChange(of: appState.config.windowManager.enabled) { _, _ in
+                                appState.saveAndApplyConfig()
+                            }
+                        Toggle("Cycle 1/2 → 2/3 → 1/3 on repeat", isOn: $appState.config.windowManager.cycleHalvesToThirds)
+                            .onChange(of: appState.config.windowManager.cycleHalvesToThirds) { _, _ in
+                                appState.saveAndApplyConfig()
+                            }
+                        Spacer()
                     }
                 }
-                .disabled(!appState.config.menuBar.autoHide)
             }
 
-            Section("Usage") {
-                Text("Hold ⌘ and drag the toggle chevron (`›`) and separator dot (`•`) in your menu bar to choose which icons are hidden when collapsed. Right-click the chevron for quick actions.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            SettingsCard("Window Shortcuts (\(appState.config.windowManager.shortcuts.count))") {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(appState.config.windowManager.shortcuts.enumerated()), id: \.element.id) { index, _ in
+                        HStack(spacing: 12) {
+                            Text(appState.config.windowManager.shortcuts[index].action.displayName)
+                                .font(.system(size: 13, weight: .medium))
 
-                HStack {
+                            Text(appState.config.windowManager.shortcuts[index].action.rawValue)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+
+                            Spacer()
+
+                            KeyRecorderView(
+                                keyCode: $appState.config.windowManager.shortcuts[index].keyCode,
+                                modifierFlags: $appState.config.windowManager.shortcuts[index].modifierFlags,
+                                keyDisplay: $appState.config.windowManager.shortcuts[index].keyDisplay
+                            ) {
+                                appState.saveAndApplyConfig()
+                            }
+                            .frame(width: 120, height: 26)
+                        }
+                        .padding(.vertical, 6)
+
+                        if index < appState.config.windowManager.shortcuts.count - 1 {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct MenuBarSettingsPane: View {
+    @ObservedObject var appState: OmniBarAppState
+
+    var body: some View {
+        SettingsPageContainer(
+            title: "Menu Bar",
+            subtitle: "Hide and reveal menu bar status items (Vanilla-compatible)"
+        ) {
+            SettingsCard("Collapsing Behavior") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("Enable Menu Bar Manager", isOn: $appState.config.menuBar.enabled)
+                        .onChange(of: appState.config.menuBar.enabled) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    Divider()
+
+                    Toggle("Start collapsed at launch", isOn: $appState.config.menuBar.startCollapsed)
+                        .onChange(of: appState.config.menuBar.startCollapsed) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    Divider()
+
+                    Toggle("Automatically re-collapse after delay", isOn: $appState.config.menuBar.autoHide)
+                        .onChange(of: appState.config.menuBar.autoHide) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    HStack(spacing: 12) {
+                        Text("Auto-hide delay: \(Int(appState.config.menuBar.autoHideDelay))s")
+                            .font(.system(size: 12))
+                            .frame(width: 120, alignment: .leading)
+                        Slider(value: $appState.config.menuBar.autoHideDelay, in: 3...30, step: 1) { _ in
+                            appState.saveAndApplyConfig()
+                        }
+                    }
+                    .disabled(!appState.config.menuBar.autoHide)
+                }
+            }
+
+            SettingsCard("Tips") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Hold ⌘ and drag the toggle chevron (`›`) and separator dot (`•`) in your menu bar to choose which icons are hidden when collapsed. Right-click the chevron for quick actions.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+
                     Button("Expand / Collapse Now") {
                         appState.toggleMenuBar()
                     }
-                    Spacer()
                 }
             }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct WindowManagerSettingsTab: View {
-    @ObservedObject var appState: OmniBarAppState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: appState.isAccessibilityTrusted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                    .foregroundStyle(appState.isAccessibilityTrusted ? .green : .orange)
-                Text(
-                    appState.isAccessibilityTrusted
-                    ? "Accessibility permission granted — window management active"
-                    : "Accessibility permission required to resize & move windows"
-                )
-                .font(.callout)
-                Spacer()
-                if !appState.isAccessibilityTrusted {
-                    Button("Grant Accessibility") {
-                        appState.requestAccessibilityPermission()
-                    }
-                    .controlSize(.small)
-                }
-                Button("Refresh") {
-                    appState.refreshAccessibilityStatus()
-                }
-                .controlSize(.small)
-            }
-            .padding(8)
-            .background(Color.primary.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-
-            HStack(spacing: 20) {
-                Toggle("Enable Window Management", isOn: $appState.config.windowManager.enabled)
-                    .onChange(of: appState.config.windowManager.enabled) { _, _ in
-                        appState.saveAndApplyConfig()
-                    }
-                Toggle("Cycle 1/2 → 2/3 → 1/3 on repeat", isOn: $appState.config.windowManager.cycleHalvesToThirds)
-                    .onChange(of: appState.config.windowManager.cycleHalvesToThirds) { _, _ in
-                        appState.saveAndApplyConfig()
-                    }
-                Spacer()
-            }
-
-            List {
-                ForEach($appState.config.windowManager.shortcuts) { $shortcut in
-                    HStack(spacing: 12) {
-                        Text(shortcut.action.displayName)
-                            .font(.system(size: 13, weight: .medium))
-                        Text(shortcut.action.rawValue)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        KeyRecorderView(
-                            keyCode: $shortcut.keyCode,
-                            modifierFlags: $shortcut.modifierFlags,
-                            keyDisplay: $shortcut.keyDisplay
-                        ) {
-                            appState.saveAndApplyConfig()
-                        }
-                        .frame(width: 120, height: 26)
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-            .listStyle(.bordered)
-        }
-        .onAppear {
-            appState.refreshAccessibilityStatus()
         }
     }
 }
 
-private struct MigrationSettingsTab: View {
+private struct MigrationSettingsPane: View {
     @ObservedObject var appState: OmniBarAppState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Local Configuration Migration")
-                .font(.headline)
-
-            Text("OmniBar reads your local Manico, Vanilla, and Spectacle settings directly on this Mac. Personal app lists and positions are stored only in ~/Library/Application Support/OmniBar/config.json.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
+        SettingsPageContainer(
+            title: "Migration",
+            subtitle: "Import local configurations from Manico, Vanilla, and Spectacle"
+        ) {
+            SettingsCard("Local Import Status") {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("Manico Import:")
+                        Text("Manico Import")
+                            .font(.system(size: 13, weight: .medium))
                         Spacer()
                         Text(appState.config.importedFromManico ? "Imported (\(appState.config.shortcuts.filter(\.isBound).count) bound / \(appState.config.shortcuts.count) total)" : "Not imported")
+                            .font(.system(size: 12))
                             .foregroundStyle(appState.config.importedFromManico ? .green : .secondary)
                     }
+
+                    Divider()
+
                     HStack {
-                        Text("Vanilla Import:")
+                        Text("Vanilla Import")
+                            .font(.system(size: 13, weight: .medium))
                         Spacer()
                         Text(appState.config.importedFromVanilla ? "Imported (toggle=\(Int(appState.config.menuBar.togglePreferredPosition ?? 0)), sep=\(Int(appState.config.menuBar.separatorPreferredPosition ?? 0)))" : "Not imported")
+                            .font(.system(size: 12))
                             .foregroundStyle(appState.config.importedFromVanilla ? .green : .secondary)
                     }
+
+                    Divider()
+
                     HStack {
-                        Text("Spectacle Import:")
+                        Text("Spectacle Import")
+                            .font(.system(size: 13, weight: .medium))
                         Spacer()
                         Text(appState.config.importedFromSpectacle ? "Imported (\(appState.config.windowManager.shortcuts.filter(\.isBound).count) bound / \(appState.config.windowManager.shortcuts.count) total)" : "Not imported")
+                            .font(.system(size: 12))
                             .foregroundStyle(appState.config.importedFromSpectacle ? .green : .secondary)
                     }
                 }
-                .padding(4)
             }
 
-            HStack {
+            HStack(spacing: 12) {
                 Button("Re-import from Manico, Vanilla & Spectacle") {
                     appState.reimportFromLocalApps()
                 }
@@ -300,21 +745,18 @@ private struct MigrationSettingsTab: View {
                         .foregroundStyle(.secondary)
                 }
             }
-
-            Spacer()
         }
-        .padding(.top, 8)
     }
 }
 
-private struct RoadmapSettingsTab: View {
+private struct ExtensionsSettingsPane: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Upcoming OmniBar Modules")
-                .font(.headline)
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
+        SettingsPageContainer(
+            title: "Extensions",
+            subtitle: "Upcoming OmniBar productivity and AI modules"
+        ) {
+            SettingsCard("Roadmap") {
+                VStack(alignment: .leading, spacing: 12) {
                     RoadmapRow(
                         icon: "magnifyingglass",
                         title: "Spotlight Launcher",
@@ -333,12 +775,8 @@ private struct RoadmapSettingsTab: View {
                         detail: "Scriptable keywords, clipboard actions, and custom developer utilities."
                     )
                 }
-                .padding(4)
             }
-
-            Spacer()
         }
-        .padding(.top, 8)
     }
 }
 

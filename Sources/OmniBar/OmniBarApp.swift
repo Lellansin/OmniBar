@@ -1,18 +1,23 @@
 import AppKit
 import Foundation
 import OmniBarCore
+import ServiceManagement
 
 @MainActor
 final class OmniBarAppState: ObservableObject {
     @Published var config: OmniBarConfig
     @Published var migrationStatusMessage: String?
+    @Published var configStatusMessage: String?
     @Published var isAccessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
+    @Published var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
 
     private let store = ConfigStore()
     private let hotKeyManager = HotKeyManager()
     private let menuBarController = MenuBarController()
     private let windowManager = WindowManager()
     private lazy var settingsController = SettingsWindowController(appState: self)
+
+    var configFileURL: URL { store.configURL }
 
     init() {
         if store.exists, var loaded = try? store.load() {
@@ -70,6 +75,7 @@ final class OmniBarAppState: ObservableObject {
 
     func start() {
         isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
+        launchAtLogin = (SMAppService.mainApp.status == .enabled)
         hotKeyManager.apply(config: config)
         menuBarController.apply(
             config: config.menuBar,
@@ -87,8 +93,59 @@ final class OmniBarAppState: ObservableObject {
         menuBarController.apply(config: config.menuBar)
     }
 
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            AppLogger.shared.log("Launch at Login update failed: \(error.localizedDescription)")
+        }
+        launchAtLogin = (SMAppService.mainApp.status == .enabled)
+    }
+
+    func exportConfig(to url: URL) {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(config)
+            try data.write(to: url, options: .atomic)
+            configStatusMessage = "Exported to \(url.lastPathComponent)"
+            AppLogger.shared.log("Exported config to \(url.path)")
+        } catch {
+            configStatusMessage = "Export failed: \(error.localizedDescription)"
+            AppLogger.shared.log("Export failed: \(error.localizedDescription)")
+        }
+    }
+
+    func importConfig(from url: URL) {
+        do {
+            let data = try Data(contentsOf: url)
+            let imported = try JSONDecoder().decode(OmniBarConfig.self, from: data)
+            self.config = imported
+            try store.save(imported)
+            hotKeyManager.apply(config: imported)
+            menuBarController.apply(config: imported.menuBar, forceApplyPreferredPositions: true)
+            configStatusMessage = "Imported config from \(url.lastPathComponent)"
+            AppLogger.shared.log("Imported config from \(url.path)")
+        } catch {
+            configStatusMessage = "Import failed: \(error.localizedDescription)"
+            AppLogger.shared.log("Import failed: \(error.localizedDescription)")
+        }
+    }
+
+    func revealConfigInFinder() {
+        if !store.exists {
+            try? store.save(config)
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([store.configURL])
+    }
+
     func refreshAccessibilityStatus() {
         isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
+        launchAtLogin = (SMAppService.mainApp.status == .enabled)
     }
 
     func requestAccessibilityPermission() {

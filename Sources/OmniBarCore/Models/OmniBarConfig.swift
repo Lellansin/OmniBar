@@ -2,6 +2,7 @@ import Foundation
 
 public struct OmniBarConfig: Codable, Equatable, Sendable {
     public var version: Int
+    public var appSwitcherEnabled: Bool
     public var shortcuts: [AppShortcut]
     public var menuBar: MenuBarConfig
     public var windowManager: WindowManagerConfig
@@ -14,6 +15,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
 
     public init(
         version: Int = 1,
+        appSwitcherEnabled: Bool = true,
         shortcuts: [AppShortcut] = [],
         menuBar: MenuBarConfig = MenuBarConfig(),
         windowManager: WindowManagerConfig = WindowManagerConfig(),
@@ -25,6 +27,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
         importedFromSpectacle: Bool = false
     ) {
         self.version = version
+        self.appSwitcherEnabled = appSwitcherEnabled
         self.shortcuts = shortcuts
         self.menuBar = menuBar
         self.windowManager = windowManager
@@ -39,6 +42,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        self.appSwitcherEnabled = try container.decodeIfPresent(Bool.self, forKey: .appSwitcherEnabled) ?? true
         self.shortcuts = try container.decodeIfPresent([AppShortcut].self, forKey: .shortcuts) ?? []
         self.menuBar = try container.decodeIfPresent(MenuBarConfig.self, forKey: .menuBar) ?? MenuBarConfig()
         self.windowManager = try container.decodeIfPresent(WindowManagerConfig.self, forKey: .windowManager) ?? WindowManagerConfig()

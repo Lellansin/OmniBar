@@ -12,6 +12,7 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertFalse(store.exists)
 
         let config = OmniBarConfig(
+            appSwitcherEnabled: false,
             shortcuts: [
                 AppShortcut(
                     name: "iTerm",
@@ -40,5 +41,18 @@ final class ConfigStoreTests: XCTestCase {
 
         let loaded = try store.load()
         XCTAssertEqual(loaded, config)
+        XCTAssertFalse(loaded.appSwitcherEnabled)
+    }
+
+    func testLegacyConfigDefaultsAppSwitcherEnabledToTrue() throws {
+        let legacyJSON = """
+        {
+          "version": 1,
+          "shortcuts": [],
+          "menuBar": { "enabled": true, "startCollapsed": true, "autoHide": true, "autoHideDelay": 8 }
+        }
+        """
+        let decoded = try JSONDecoder().decode(OmniBarConfig.self, from: XCTUnwrap(legacyJSON.data(using: .utf8)))
+        XCTAssertTrue(decoded.appSwitcherEnabled)
     }
 }
