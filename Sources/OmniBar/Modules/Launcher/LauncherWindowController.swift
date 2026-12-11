@@ -3,8 +3,14 @@ import Foundation
 import OmniBarCore
 import SwiftUI
 
+enum LauncherMode: Equatable {
+    case launcher
+    case clipboard
+}
+
 @MainActor
 final class LauncherViewModel: ObservableObject {
+    @Published var mode: LauncherMode = .launcher
     @Published var query: String = "" {
         didSet {
             selectedIndex = 0
@@ -13,6 +19,17 @@ final class LauncherViewModel: ObservableObject {
     }
     @Published var results: [LauncherItem] = [] {
         didSet { onLayoutNeedsUpdate?() }
+    }
+    @Published var clipboardItems: [ClipboardItem] = [] {
+        didSet { onLayoutNeedsUpdate?() }
+    }
+    @Published var clipboardFilterKind: ClipboardItemKind? = nil {
+        didSet {
+            selectedIndex = 0
+            if mode == .clipboard {
+                recomputeResults()
+            }
+        }
     }
     @Published var selectedIndex: Int = 0
     @Published var statusToast: String? {
@@ -23,16 +40,27 @@ final class LauncherViewModel: ObservableObject {
     var configProvider: () -> OmniBarConfig = { OmniBarConfig() }
     var appsProvider: () -> [IndexedApp] = { [] }
     var workflowsProvider: () -> [LoadedWorkflow] = { [] }
+    var clipboardManagerProvider: () -> ClipboardManager? = { nil }
     var onExecuteAction: (LauncherAction) -> Void = { _ in }
+    var onPasteClipboardItem: (ClipboardItem, Bool) -> Void = { _, _ in }
+    var onPinClipboardItem: (UUID) -> Void = { _ in }
+    var onDeleteClipboardItem: (UUID) -> Void = { _ in }
     var onLayoutNeedsUpdate: (() -> Void)?
 
     private var scriptFilterDebounceWorkItem: DispatchWorkItem?
     private var activeScriptFilterProcess: Process?
     private var scriptFilterRunId: UInt64 = 0
 
-    func resetAndPrepare() {
+    var selectedClipboardItem: ClipboardItem? {
+        guard mode == .clipboard, clipboardItems.indices.contains(selectedIndex) else { return nil }
+        return clipboardItems[selectedIndex]
+    }
+
+    func resetAndPrepare(mode: LauncherMode = .launcher) {
         cancelScriptFilter()
         statusToast = nil
+        self.mode = mode
+        clipboardFilterKind = nil
         query = ""
         selectedIndex = 0
         focusNonce &+= 1
@@ -51,6 +79,14 @@ final class LauncherViewModel: ObservableObject {
 
     func recomputeResults() {
         cancelScriptFilter()
+        if mode == .clipboard {
+            let source = clipboardManagerProvider()?.items ?? []
+            clipboardItems = ClipboardStore.filter(source, query: query, kindFilter: clipboardFilterKind)
+            if selectedIndex >= clipboardItems.count {
+                selectedIndex = max(0, clipboardItems.count - 1)
+            }
+            return
+        }
         let config = configProvider()
         let workflows = workflowsProvider()
 
@@ -321,26 +357,67 @@ final class LauncherViewModel: ObservableObject {
     }
 
     func moveSelection(_ delta: Int) {
-        guard !results.isEmpty else { return }
-        let count = results.count
+        let count = (mode == .clipboard) ? clipboardItems.count : results.count
+        guard count > 0 else { return }
         selectedIndex = (selectedIndex + delta + count) % count
     }
 
     func executeSelected() {
+        if mode == .clipboard {
+            guard clipboardItems.indices.contains(selectedIndex) else { return }
+            let pasteEnabled = configProvider().clipboard.autoPaste
+            onPasteClipboardItem(clipboardItems[selectedIndex], pasteEnabled)
+            return
+        }
         guard results.indices.contains(selectedIndex) else { return }
         onExecuteAction(results[selectedIndex].action)
     }
 
     func executeSelectedAlternate() {
+        if mode == .clipboard {
+            guard clipboardItems.indices.contains(selectedIndex) else { return }
+            onPasteClipboardItem(clipboardItems[selectedIndex], false)
+            return
+        }
         guard results.indices.contains(selectedIndex) else { return }
         let item = results[selectedIndex]
         onExecuteAction(item.altAction ?? item.action)
     }
 
     func executeIndex(_ index: Int) {
+        if mode == .clipboard {
+            guard clipboardItems.indices.contains(index) else { return }
+            selectedIndex = index
+            let pasteEnabled = configProvider().clipboard.autoPaste
+            onPasteClipboardItem(clipboardItems[index], pasteEnabled)
+            return
+        }
         guard results.indices.contains(index) else { return }
         selectedIndex = index
         onExecuteAction(results[index].action)
+    }
+
+    func togglePinSelectedClipboardItem() {
+        guard mode == .clipboard, clipboardItems.indices.contains(selectedIndex) else { return }
+        let targetID = clipboardItems[selectedIndex].id
+        onPinClipboardItem(targetID)
+        recomputeResults()
+        if let newIdx = clipboardItems.firstIndex(where: { $0.id == targetID }) {
+            selectedIndex = newIdx
+        }
+    }
+
+    func deleteSelectedClipboardItem() {
+        guard mode == .clipboard, clipboardItems.indices.contains(selectedIndex) else { return }
+        let prevIdx = selectedIndex
+        let targetID = clipboardItems[selectedIndex].id
+        onDeleteClipboardItem(targetID)
+        recomputeResults()
+        if !clipboardItems.isEmpty {
+            selectedIndex = min(prevIdx, clipboardItems.count - 1)
+        } else {
+            selectedIndex = 0
+        }
     }
 }
 
@@ -358,6 +435,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     private var autoDismissWorkItem: DispatchWorkItem?
     private var anchoredTopY: CGFloat = 0
     private var activeScreenVisibleFrame: NSRect = NSRect(x: 0, y: 0, width: 1200, height: 800)
+    private var previousFrontmostApp: NSRunningApplication?
 
     var configProvider: () -> OmniBarConfig = { OmniBarConfig() } {
         didSet { viewModel.configProvider = configProvider }
@@ -367,6 +445,9 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
     var workflowsProvider: () -> [LoadedWorkflow] = { [] } {
         didSet { viewModel.workflowsProvider = workflowsProvider }
+    }
+    var clipboardManagerProvider: () -> ClipboardManager? = { nil } {
+        didSet { viewModel.clipboardManagerProvider = clipboardManagerProvider }
     }
     var onBuiltInAction: (LauncherBuiltInAction) -> Void = { _ in }
     var onWindowAction: (WindowAction) -> Void = { _ in }
@@ -394,6 +475,15 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         viewModel.onExecuteAction = { [weak self] action in
             self?.execute(action)
         }
+        viewModel.onPasteClipboardItem = { [weak self] item, autoPaste in
+            self?.handleClipboardSelection(item, autoPaste: autoPaste)
+        }
+        viewModel.onPinClipboardItem = { [weak self] id in
+            self?.clipboardManagerProvider()?.togglePin(id: id)
+        }
+        viewModel.onDeleteClipboardItem = { [weak self] id in
+            self?.clipboardManagerProvider()?.delete(id: id)
+        }
         viewModel.onLayoutNeedsUpdate = { [weak self] in
             self?.updatePanelHeight()
         }
@@ -407,20 +497,40 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel.isVisible }
 
-    func toggle() {
+    func toggle(mode: LauncherMode = .launcher) {
         if panel.isVisible {
-            dismiss()
+            if viewModel.mode == mode {
+                dismiss()
+            } else {
+                viewModel.resetAndPrepare(mode: mode)
+                updatePanelHeight()
+            }
         } else {
-            show()
+            show(mode: mode)
         }
     }
 
-    func show() {
+    func show(mode: LauncherMode = .launcher) {
         autoDismissWorkItem?.cancel()
-        viewModel.resetAndPrepare()
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousFrontmostApp = front
+        }
+        viewModel.resetAndPrepare(mode: mode)
         layoutAndCenterOnActiveScreen()
         installKeyMonitor()
         NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func switchToClipboardMode() {
+        autoDismissWorkItem?.cancel()
+        if !panel.isVisible {
+            show(mode: .clipboard)
+            return
+        }
+        viewModel.resetAndPrepare(mode: .clipboard)
+        updatePanelHeight()
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -449,15 +559,21 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
 
     private func updatePanelHeight() {
-        let width: CGFloat = 680
+        let isClipboard = (viewModel.mode == .clipboard)
+        let width: CGFloat = isClipboard ? 760 : 680
         let searchHeight: CGFloat = 56
         let toastHeight: CGFloat = (viewModel.statusToast != nil) ? 35 : 0
-        let listHeight: CGFloat = viewModel.results.isEmpty
-            ? 76
-            : min(CGFloat(viewModel.results.count) * 50 + 14, 414)
+        let bodyHeight: CGFloat
+        if isClipboard {
+            bodyHeight = 420
+        } else {
+            bodyHeight = viewModel.results.isEmpty
+                ? 76
+                : min(CGFloat(viewModel.results.count) * 50 + 14, 414)
+        }
         let footerHeight: CGFloat = 34
         let dividers: CGFloat = (viewModel.statusToast != nil) ? 3 : 2
-        let rawHeight = searchHeight + toastHeight + listHeight + footerHeight + dividers
+        let rawHeight = searchHeight + toastHeight + bodyHeight + footerHeight + dividers
         let maxAllowed = max(240, activeScreenVisibleFrame.height - 80)
         let height = min(rawHeight, maxAllowed)
 
@@ -503,6 +619,12 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
             case 43 where flags == .command: // Cmd+,
                 self.dismiss()
                 self.onBuiltInAction(.openSettings)
+                return nil
+            case 35 where flags == .command && self.viewModel.mode == .clipboard: // Cmd+P
+                self.viewModel.togglePinSelectedClipboardItem()
+                return nil
+            case 51 where flags == .command && self.viewModel.mode == .clipboard: // Cmd+Delete
+                self.viewModel.deleteSelectedClipboardItem()
                 return nil
             default:
                 if flags == .command {
@@ -562,8 +684,12 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
             }
 
         case .builtIn(let builtIn):
-            dismiss()
-            onBuiltInAction(builtIn)
+            if builtIn == .openClipboard {
+                onBuiltInAction(.openClipboard)
+            } else {
+                dismiss()
+                onBuiltInAction(builtIn)
+            }
 
         case .windowAction(let winAction):
             dismiss()
@@ -706,6 +832,21 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                     }
                 }
             }
+        }
+    }
+
+    private func handleClipboardSelection(_ item: ClipboardItem, autoPaste: Bool) {
+        guard let manager = clipboardManagerProvider() else {
+            dismiss()
+            return
+        }
+        let targetApp = previousFrontmostApp
+        if autoPaste {
+            dismiss()
+            manager.pasteItem(item, targetApp: targetApp, autoPaste: true)
+        } else {
+            manager.copyToPasteboard(item)
+            showToastAndDismiss("Copied to clipboard", delay: 0.45)
         }
     }
 

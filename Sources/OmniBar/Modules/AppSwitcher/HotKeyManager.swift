@@ -10,6 +10,7 @@ final class HotKeyManager {
         case app(AppShortcut)
         case window(WindowAction)
         case launcherToggle
+        case clipboardToggle
     }
 
     private var eventHandlerRef: EventHandlerRef?
@@ -20,12 +21,14 @@ final class HotKeyManager {
     private var shortcuts: [AppShortcut] = []
     private var windowManagerConfig: WindowManagerConfig = WindowManagerConfig()
     private var launcherConfig: LauncherConfig = LauncherConfig()
+    private var clipboardConfig: ClipboardConfig = ClipboardConfig()
     private var hudEnabled = true
     private var hudHoldDelayMs = 180
     private var toggleHideIfFrontmost = true
 
     var onWindowAction: ((WindowAction) -> Void)?
     var onLauncherToggle: (() -> Void)?
+    var onClipboardToggle: (() -> Void)?
 
     private let hudWindow = SwitcherHUDWindow()
     private var globalFlagsMonitor: Any?
@@ -55,6 +58,7 @@ final class HotKeyManager {
         self.shortcuts = config.shortcuts
         self.windowManagerConfig = config.windowManager
         self.launcherConfig = config.launcher
+        self.clipboardConfig = config.clipboard
         self.hudEnabled = config.hudEnabled
         self.hudHoldDelayMs = config.hudHoldDelayMs
         self.toggleHideIfFrontmost = config.toggleHideIfFrontmost
@@ -182,6 +186,7 @@ final class HotKeyManager {
         var appSuccess = 0
         var windowSuccess = 0
         var launcherStatus = "disabled"
+        var clipboardStatus = "disabled"
         var failures: [String] = []
 
         if launcherConfig.enabled,
@@ -193,6 +198,18 @@ final class HotKeyManager {
             } else {
                 launcherStatus = "err(\(status))"
                 failures.append("Launcher (\(launcherConfig.formattedShortcut)): OSStatus \(status)")
+            }
+        }
+
+        if clipboardConfig.enabled,
+           let cCode = clipboardConfig.toggleKeyCode,
+           let cMods = clipboardConfig.toggleModifierFlags {
+            let status = registerOne(keyCode: cCode, modifierFlags: cMods, action: .clipboardToggle)
+            if status == noErr {
+                clipboardStatus = "ok(\(clipboardConfig.formattedShortcut))"
+            } else {
+                clipboardStatus = "err(\(status))"
+                failures.append("Clipboard (\(clipboardConfig.formattedShortcut)): OSStatus \(status)")
             }
         }
 
@@ -218,12 +235,12 @@ final class HotKeyManager {
 
         if failures.isEmpty {
             AppLogger.shared.log(
-                "HotKeyManager: Registered launcher=\(launcherStatus), \(appSuccess)/\(boundApps.count) app shortcuts, " +
+                "HotKeyManager: Registered launcher=\(launcherStatus), clipboard=\(clipboardStatus), \(appSuccess)/\(boundApps.count) app shortcuts, " +
                 "\(windowSuccess)/\(boundWindows.count) window shortcuts with no errors"
             )
         } else {
             AppLogger.shared.log(
-                "HotKeyManager: Registered launcher=\(launcherStatus), \(appSuccess)/\(boundApps.count) app shortcuts, " +
+                "HotKeyManager: Registered launcher=\(launcherStatus), clipboard=\(clipboardStatus), \(appSuccess)/\(boundApps.count) app shortcuts, " +
                 "\(windowSuccess)/\(boundWindows.count) window shortcuts; failures: \(failures.joined(separator: "; "))"
             )
         }
@@ -248,6 +265,11 @@ final class HotKeyManager {
             AppLogger.shared.log("HotKeyManager: Triggered Launcher toggle")
             DispatchQueue.main.async { [weak self] in
                 self?.onLauncherToggle?()
+            }
+        case .clipboardToggle:
+            AppLogger.shared.log("HotKeyManager: Triggered Clipboard toggle")
+            DispatchQueue.main.async { [weak self] in
+                self?.onClipboardToggle?()
             }
         }
     }

@@ -9,6 +9,10 @@ All-in-one macOS productivity utility combining a Spotlight/Alfred-style command
   - Live math calculator (`2 + 3 * 4`, `= (10 + 5) / 2`) with instant clipboard copy
   - Custom commands: **Open URL** (`{query}` templates), **Shell Command** (`OMNIBAR_QUERY` + clipboard copy), **Open File / Folder**, and Alfred-style **Script Filter** (JSON array / `{"items": [...]}` / plain lines with exact-match ranking)
   - **Pluggable Workflows**: Drop `workflow.json` plugins into `~/Library/Application Support/OmniBar/workflows/<id>/` (e.g. [omnibar-feishu-docs](https://github.com/Lellansin/omnibar-feishu-docs))
+- **Clipboard History** (`⇧⌘C` or `cb` / `clip` in Launcher):
+  - Alfred-style split view sharing the floating Launcher panel with live search, `All / Text / Images / Files` filters, and full preview pane
+  - Supports text, PNG images, and file paths with SHA-256 deduplication, pinning (`⌘P`), deletion (`⌘⌫`), quick paste (`⌘1`–`⌘9`), and optional auto-paste (`↩`)
+  - Ignores password managers & concealed pasteboard types (1Password, Bitwarden, Keychain Access)
 - **Global App Switcher**:
   - Instant `⌥ + Key` (or custom shortcut) app switching & launching via Carbon `RegisterEventHotKey` (no Accessibility permission required)
   - Hold `⌥` briefly to display a floating app HUD with running indicators
@@ -34,7 +38,7 @@ The packaged bundle is written to `dist/OmniBar.app`. Pass `SIGN_IDENTITY="Apple
 ## Roadmap
 
 - AI Agent session search (Claude Code, Codex, Antigravity)
-- Scriptable workflow chaining & clipboard history integration
+- Scriptable workflow chaining & multi-step actions
 
 ## License
 

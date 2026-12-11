@@ -9,6 +9,7 @@ enum LauncherIcon {
 }
 
 enum LauncherBuiltInAction {
+    case openClipboard
     case openSettings
     case toggleMenuBar
     case showSwitcherHUD
@@ -245,6 +246,24 @@ enum LauncherEngine {
         }
 
         // 5. Built-in OmniBar commands
+        let clipboardKeywords = ["cb", "clip", "clipboard", "history", "paste", "maccy"]
+        let lowerTrimmed = trimmed.lowercased()
+        let clipboardKeywordBoost = clipboardKeywords.contains(lowerTrimmed) ? 1400 : nil
+        let clipboardFuzzy = ([trimmed] + clipboardKeywords.filter { $0.contains(lowerTrimmed) })
+            .compactMap { LauncherMatcher.fuzzyScore(query: trimmed, target: $0) }
+            .max()
+        if let cbScore = [clipboardKeywordBoost, LauncherMatcher.fuzzyScore(query: trimmed, target: "Clipboard History"), clipboardFuzzy].compactMap({ $0 }).max() {
+            results.append(LauncherItem(
+                id: "builtin-clipboard",
+                title: "Clipboard History",
+                subtitle: "Search and paste recent clipboard items",
+                badge: "Clipboard",
+                icon: .symbol("doc.on.clipboard", .teal),
+                action: .builtIn(.openClipboard),
+                score: cbScore
+            ))
+        }
+
         let builtIns: [(id: String, title: String, subtitle: String, icon: String, action: LauncherBuiltInAction)] = [
             ("builtin-settings", "OmniBar Settings", "Configure shortcuts, launcher, and workflows", "gearshape.fill", .openSettings),
             ("builtin-menubar", "Toggle Menu Bar Items", "Expand or collapse hidden menu bar icons", "menubar.rectangle", .toggleMenuBar),

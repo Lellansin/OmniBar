@@ -18,6 +18,7 @@ final class OmniBarAppState: ObservableObject {
     private let hotKeyManager = HotKeyManager()
     private let menuBarController = MenuBarController()
     private let windowManager = WindowManager()
+    let clipboardManager = ClipboardManager()
     private let appIndex = AppIndex()
     private let launcherController = LauncherWindowController()
     private lazy var settingsController = SettingsWindowController(appState: self)
@@ -70,9 +71,14 @@ final class OmniBarAppState: ObservableObject {
         launcherController.workflowsProvider = { [weak self] in
             self?.workflows ?? []
         }
+        launcherController.clipboardManagerProvider = { [weak self] in
+            self?.clipboardManager
+        }
         launcherController.onBuiltInAction = { [weak self] builtIn in
             guard let self else { return }
             switch builtIn {
+            case .openClipboard:
+                self.openClipboardInSharedPanel()
             case .openSettings:
                 self.openSettings()
             case .toggleMenuBar:
@@ -101,9 +107,15 @@ final class OmniBarAppState: ObservableObject {
         hotKeyManager.onLauncherToggle = { [weak self] in
             self?.toggleLauncher()
         }
+        hotKeyManager.onClipboardToggle = { [weak self] in
+            self?.toggleClipboard()
+        }
 
         menuBarController.onOpenLauncher = { [weak self] in
             self?.toggleLauncher()
+        }
+        menuBarController.onOpenClipboard = { [weak self] in
+            self?.toggleClipboard()
         }
         menuBarController.onOpenSettings = { [weak self] in
             self?.openSettings()
@@ -124,6 +136,9 @@ final class OmniBarAppState: ObservableObject {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         appIndex.refresh()
         reloadWorkflows()
+        clipboardManager.start { [weak self] in
+            self?.config.clipboard ?? ClipboardConfig()
+        }
         hotKeyManager.apply(config: config)
         let forcePositions = shouldForceApplyImportedPositions
         shouldForceApplyImportedPositions = false
@@ -228,7 +243,25 @@ final class OmniBarAppState: ObservableObject {
         if appIndex.apps.isEmpty {
             appIndex.refresh()
         }
-        launcherController.toggle()
+        launcherController.toggle(mode: .launcher)
+    }
+
+    func toggleClipboard() {
+        guard config.clipboard.enabled else { return }
+        launcherController.toggle(mode: .clipboard)
+    }
+
+    func openClipboardInSharedPanel() {
+        guard config.clipboard.enabled else { return }
+        launcherController.switchToClipboardMode()
+    }
+
+    func clearUnpinnedClipboard() {
+        clipboardManager.clearUnpinned()
+    }
+
+    func clearAllClipboard() {
+        clipboardManager.clearAll()
     }
 
     func addCustomCommand(_ command: CustomCommand) {

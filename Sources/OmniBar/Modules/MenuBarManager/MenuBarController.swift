@@ -20,6 +20,7 @@ final class MenuBarController: NSObject {
     private var localFlagsMonitor: Any?
 
     var onOpenLauncher: (() -> Void)?
+    var onOpenClipboard: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onShowHUD: (() -> Void)?
     var onReimport: (() -> Void)?
@@ -221,6 +222,10 @@ final class MenuBarController: NSObject {
         launcherItem.target = self
         menu.addItem(launcherItem)
 
+        let clipboardItem = NSMenuItem(title: "Clipboard History", action: #selector(menuOpenClipboardAction), keyEquivalent: "")
+        clipboardItem.target = self
+        menu.addItem(clipboardItem)
+
         let toggleTitle = isCollapsed ? "Expand Menu Bar Items" : "Collapse Menu Bar Items"
         let toggleMenuItem = NSMenuItem(title: toggleTitle, action: #selector(menuToggleAction), keyEquivalent: "")
         toggleMenuItem.target = self
@@ -266,6 +271,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func menuOpenLauncherAction() { onOpenLauncher?() }
+    @objc private func menuOpenClipboardAction() { onOpenClipboard?() }
     @objc private func menuToggleAction() { toggleCollapsed() }
     @objc private func menuShowHUDAction() { onShowHUD?() }
     @objc private func menuSettingsAction() { onOpenSettings?() }

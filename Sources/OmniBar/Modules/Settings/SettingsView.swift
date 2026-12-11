@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 private enum SettingsSection: String, CaseIterable, Identifiable {
     case general
     case launcher
+    case clipboard
     case appSwitcher
     case windows
     case menuBar
@@ -18,6 +19,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "General"
         case .launcher: return "Launcher"
+        case .clipboard: return "Clipboard"
         case .appSwitcher: return "App Switcher"
         case .windows: return "Windows"
         case .menuBar: return "Menu Bar"
@@ -30,6 +32,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "slider.horizontal.3"
         case .launcher: return "magnifyingglass"
+        case .clipboard: return "doc.on.clipboard"
         case .appSwitcher: return "keyboard"
         case .windows: return "macwindow.on.rectangle"
         case .menuBar: return "menubar.rectangle"
@@ -94,6 +97,7 @@ struct SettingsView: View {
     private func isSectionDisabled(_ section: SettingsSection) -> Bool {
         switch section {
         case .launcher: return !appState.config.launcher.enabled
+        case .clipboard: return !appState.config.clipboard.enabled
         case .appSwitcher: return !appState.config.appSwitcherEnabled
         case .windows: return !appState.config.windowManager.enabled
         case .menuBar: return !appState.config.menuBar.enabled
@@ -109,6 +113,8 @@ struct SettingsView: View {
                 GeneralSettingsPane(appState: appState)
             case .launcher:
                 LauncherSettingsPane(appState: appState)
+            case .clipboard:
+                ClipboardSettingsPane(appState: appState, clipboardManager: appState.clipboardManager)
             case .appSwitcher:
                 AppSwitcherSettingsPane(appState: appState)
             case .windows:
@@ -265,6 +271,21 @@ private struct GeneralSettingsPane: View {
                         get: { appState.config.launcher.enabled },
                         set: {
                             appState.config.launcher.enabled = $0
+                            appState.saveAndApplyConfig()
+                        }
+                    )
+                )
+
+                Divider().padding(.vertical, 8)
+
+                ModuleToggleRow(
+                    icon: "doc.on.clipboard",
+                    title: "Clipboard History",
+                    subtitle: "Alfred-style pasteboard history with preview and pinning (\(appState.config.clipboard.formattedShortcut))",
+                    isOn: Binding(
+                        get: { appState.config.clipboard.enabled },
+                        set: {
+                            appState.config.clipboard.enabled = $0
                             appState.saveAndApplyConfig()
                         }
                     )
@@ -876,9 +897,9 @@ private struct ExtensionsSettingsPane: View {
                     )
                     Divider()
                     RoadmapRow(
-                        icon: "doc.on.clipboard",
-                        title: "Clipboard History",
-                        detail: "Instant searchable pasteboard history inside OmniBar Launcher."
+                        icon: "flowchart",
+                        title: "Workflow Chaining",
+                        detail: "Multi-step script filter actions and JSON argument passing."
                     )
                 }
             }
@@ -993,6 +1014,147 @@ private struct RoadmapRow: View {
     }
 }
 
+
+private struct ClipboardSettingsPane: View {
+    @ObservedObject var appState: OmniBarAppState
+    @ObservedObject var clipboardManager: ClipboardManager
+
+    private let maxItemChoices = [50, 100, 200, 500, 1000]
+
+    var body: some View {
+        SettingsPageContainer(
+            title: "Clipboard",
+            subtitle: "Alfred-style clipboard history inside the shared Launcher panel (replaces Maccy)"
+        ) {
+            Button("Open Clipboard") {
+                appState.toggleClipboard()
+            }
+            .disabled(!appState.config.clipboard.enabled)
+        } content: {
+            SettingsCard("Activation & Paste Behavior") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("Enable Clipboard History", isOn: $appState.config.clipboard.enabled)
+                        .onChange(of: appState.config.clipboard.enabled) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
+                    Divider()
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Global Toggle Shortcut")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("Default is ⇧⌘C (also accessible via Launcher keyword \"cb\" or \"clip\")")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        KeyRecorderView(
+                            keyCode: $appState.config.clipboard.toggleKeyCode,
+                            modifierFlags: $appState.config.clipboard.toggleModifierFlags,
+                            keyDisplay: $appState.config.clipboard.toggleKeyDisplay
+                        ) {
+                            appState.saveAndApplyConfig()
+                        }
+                        .frame(width: 120, height: 26)
+                    }
+
+                    Divider()
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Paste Automatically on Return (↩)")
+                                .font(.system(size: 13, weight: .medium))
+                            Text(
+                                appState.isAccessibilityTrusted
+                                ? "Copies item and sends ⌘V to the previous app (press ⌘↩ to copy only)"
+                                : "Accessibility permission is required to auto-paste (will copy to clipboard instead)"
+                            )
+                            .font(.system(size: 11))
+                            .foregroundStyle(appState.isAccessibilityTrusted ? Color.secondary : Color.orange)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $appState.config.clipboard.autoPaste)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .onChange(of: appState.config.clipboard.autoPaste) { _, _ in
+                                appState.saveAndApplyConfig()
+                            }
+                    }
+                }
+            }
+
+            SettingsCard("Storage & Privacy") {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("History Limit")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("Pinned items are kept when pruning older unpinned entries")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("", selection: $appState.config.clipboard.maxItems) {
+                            ForEach(maxItemChoices, id: \.self) { count in
+                                Text("\(count) items").tag(count)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 130)
+                        .onChange(of: appState.config.clipboard.maxItems) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+                    }
+
+                    Divider()
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ignore Password Managers & Concealed Items")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("Skips concealed/transient pasteboard types and apps like 1Password, Bitwarden, Keychain Access")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $appState.config.clipboard.ignoreConcealed)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .onChange(of: appState.config.clipboard.ignoreConcealed) { _, _ in
+                                appState.saveAndApplyConfig()
+                            }
+                    }
+
+                    Divider()
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Stored Items: \(clipboardManager.items.count)")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("Pinned items: \(clipboardManager.items.filter(\.isPinned).count)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Clear Unpinned") {
+                            appState.clearUnpinnedClipboard()
+                        }
+                        .disabled(clipboardManager.items.allSatisfy(\.isPinned))
+
+                        Button("Clear All", role: .destructive) {
+                            appState.clearAllClipboard()
+                        }
+                        .disabled(clipboardManager.items.isEmpty)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            appState.refreshAccessibilityStatus()
+        }
+    }
+}
 
 private struct LauncherSettingsPane: View {
     @ObservedObject var appState: OmniBarAppState
