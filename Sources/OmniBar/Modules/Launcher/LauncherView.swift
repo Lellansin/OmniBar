@@ -6,6 +6,11 @@ struct LauncherView: View {
     @ObservedObject var viewModel: LauncherViewModel
     @FocusState private var isSearchFocused: Bool
 
+    private var listHeight: CGFloat {
+        guard !viewModel.results.isEmpty else { return 0 }
+        return min(CGFloat(viewModel.results.count) * 50 + 14, 414)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -56,7 +61,7 @@ struct LauncherView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
+                .frame(height: 76)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -77,7 +82,7 @@ struct LauncherView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 8)
                     }
-                    .frame(maxHeight: 380)
+                    .frame(height: listHeight)
                     .onChange(of: viewModel.selectedIndex) { _, newIdx in
                         if viewModel.results.indices.contains(newIdx) {
                             withAnimation(.easeOut(duration: 0.08)) {
@@ -161,7 +166,7 @@ private struct LauncherResultRow: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .frame(height: 48)
         .background(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())

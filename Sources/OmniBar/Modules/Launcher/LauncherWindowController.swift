@@ -11,14 +11,19 @@ final class LauncherViewModel: ObservableObject {
             recomputeResults()
         }
     }
-    @Published var results: [LauncherItem] = []
+    @Published var results: [LauncherItem] = [] {
+        didSet { onLayoutNeedsUpdate?() }
+    }
     @Published var selectedIndex: Int = 0
-    @Published var statusToast: String?
+    @Published var statusToast: String? {
+        didSet { onLayoutNeedsUpdate?() }
+    }
     @Published var focusNonce: Int = 0
 
     var configProvider: () -> OmniBarConfig = { OmniBarConfig() }
     var appsProvider: () -> [IndexedApp] = { [] }
     var onExecuteItem: (LauncherItem) -> Void = { _ in }
+    var onLayoutNeedsUpdate: (() -> Void)?
 
     private var scriptFilterDebounceWorkItem: DispatchWorkItem?
     private var activeScriptFilterProcess: Process?
@@ -270,6 +275,8 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     private let hostingView: NSHostingView<LauncherView>
     private var keyMonitor: Any?
     private var autoDismissWorkItem: DispatchWorkItem?
+    private var anchoredTopY: CGFloat = 0
+    private var activeScreenVisibleFrame: NSRect = NSRect(x: 0, y: 0, width: 1200, height: 800)
 
     var configProvider: () -> OmniBarConfig = { OmniBarConfig() } {
         didSet { viewModel.configProvider = configProvider }
@@ -302,6 +309,9 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
 
         viewModel.onExecuteItem = { [weak self] item in
             self?.execute(item)
+        }
+        viewModel.onLayoutNeedsUpdate = { [weak self] in
+            self?.updatePanelHeight()
         }
     }
 
@@ -345,21 +355,31 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
 
     private func layoutAndCenterOnActiveScreen() {
-        let fitting = hostingView.fittingSize
-        let width: CGFloat = 680
-        let height = max(140, min(fitting.height, 520))
-
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
-        let frame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        activeScreenVisibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        anchoredTopY = round(activeScreenVisibleFrame.maxY - activeScreenVisibleFrame.height * 0.18)
+        updatePanelHeight()
+    }
 
-        let origin = NSPoint(
-            x: round(frame.midX - width / 2),
-            y: round(frame.maxY - frame.height * 0.22 - height)
-        )
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+    private func updatePanelHeight() {
+        let width: CGFloat = 680
+        let searchHeight: CGFloat = 56
+        let toastHeight: CGFloat = (viewModel.statusToast != nil) ? 35 : 0
+        let listHeight: CGFloat = viewModel.results.isEmpty
+            ? 76
+            : min(CGFloat(viewModel.results.count) * 50 + 14, 414)
+        let footerHeight: CGFloat = 34
+        let dividers: CGFloat = (viewModel.statusToast != nil) ? 3 : 2
+        let rawHeight = searchHeight + toastHeight + listHeight + footerHeight + dividers
+        let maxAllowed = max(240, activeScreenVisibleFrame.height - 80)
+        let height = min(rawHeight, maxAllowed)
+
+        let originX = round(activeScreenVisibleFrame.midX - width / 2)
+        let originY = max(activeScreenVisibleFrame.minY + 20, round(anchoredTopY - height))
+        panel.setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
     }
 
     private func installKeyMonitor() {
