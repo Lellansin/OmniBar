@@ -15,6 +15,7 @@ final class ClipboardManager: ObservableObject {
     private var lastObservedChangeCount: Int
     private var lastInternalChangeCount: Int?
     private var lastPeriodicPruneAt: Date = .distantPast
+    private var hasPromptedAccessibilityThisLaunch = false
 
     private static let concealedTypes: Set<String> = [
         "org.nspasteboard.ConcealedType",
@@ -169,6 +170,10 @@ final class ClipboardManager: ObservableObject {
         guard autoPaste else { return }
         guard AXIsProcessTrusted() else {
             AppLogger.shared.log("ClipboardManager: Skipped auto-paste because Accessibility permission is not granted")
+            if !hasPromptedAccessibilityThisLaunch {
+                hasPromptedAccessibilityThisLaunch = true
+                WindowManager.requestAccessibilityPermission()
+            }
             return
         }
 

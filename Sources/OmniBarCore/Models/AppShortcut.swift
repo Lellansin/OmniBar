@@ -5,6 +5,8 @@ public struct AppShortcut: Codable, Identifiable, Equatable, Sendable {
     public var name: String
     public var bundleIdentifier: String?
     public var appPath: String
+    public var profileDirectory: String?
+    public var profileDisplayName: String?
     public var keyCode: Int?
     public var modifierFlags: Int?
     public var keyDisplay: String?
@@ -15,6 +17,8 @@ public struct AppShortcut: Codable, Identifiable, Equatable, Sendable {
         name: String,
         bundleIdentifier: String? = nil,
         appPath: String,
+        profileDirectory: String? = nil,
+        profileDisplayName: String? = nil,
         keyCode: Int? = nil,
         modifierFlags: Int? = nil,
         keyDisplay: String? = nil,
@@ -24,6 +28,8 @@ public struct AppShortcut: Codable, Identifiable, Equatable, Sendable {
         self.name = name
         self.bundleIdentifier = bundleIdentifier
         self.appPath = appPath
+        self.profileDirectory = profileDirectory
+        self.profileDisplayName = profileDisplayName
         self.keyCode = keyCode
         self.modifierFlags = modifierFlags
         self.keyDisplay = keyDisplay

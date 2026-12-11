@@ -478,6 +478,7 @@ private struct ModuleToggleRow: View {
 
 private struct AppSwitcherSettingsPane: View {
     @ObservedObject var appState: OmniBarAppState
+    @State private var chromeProfiles: [ChromeProfile] = ChromeProfileReader.loadProfiles()
 
     var body: some View {
         SettingsPageContainer(
@@ -544,6 +545,39 @@ private struct AppSwitcherSettingsPane: View {
 
                                 Spacer()
 
+                                if ChromeProfileReader.isChrome(
+                                    bundleIdentifier: appState.config.shortcuts[index].bundleIdentifier,
+                                    appPath: appState.config.shortcuts[index].appPath
+                                ), !chromeProfiles.isEmpty {
+                                    Picker(
+                                        "",
+                                        selection: Binding<String?>(
+                                            get: { appState.config.shortcuts[index].profileDirectory },
+                                            set: { newDir in
+                                                let current = appState.config.shortcuts[index]
+                                                let baseName = current.name.components(separatedBy: " (").first ?? "Google Chrome"
+                                                appState.config.shortcuts[index].profileDirectory = newDir
+                                                if let newDir,
+                                                   let matched = chromeProfiles.first(where: { $0.directory == newDir }) {
+                                                    appState.config.shortcuts[index].profileDisplayName = matched.name
+                                                    appState.config.shortcuts[index].name = "\(baseName) (\(matched.name))"
+                                                } else {
+                                                    appState.config.shortcuts[index].profileDisplayName = nil
+                                                    appState.config.shortcuts[index].name = baseName
+                                                }
+                                                appState.saveAndApplyConfig()
+                                            }
+                                        )
+                                    ) {
+                                        Text("Any Profile").tag(String?.none)
+                                        ForEach(chromeProfiles) { profile in
+                                            Text("\(profile.name) (\(profile.directory))").tag(Optional(profile.directory))
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .frame(width: 148)
+                                }
+
                                 KeyRecorderView(
                                     keyCode: $appState.config.shortcuts[index].keyCode,
                                     modifierFlags: $appState.config.shortcuts[index].modifierFlags,
@@ -569,6 +603,9 @@ private struct AppSwitcherSettingsPane: View {
                     }
                 }
             }
+        }
+        .onAppear {
+            chromeProfiles = ChromeProfileReader.loadProfiles()
         }
     }
 

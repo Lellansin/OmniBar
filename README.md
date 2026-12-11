@@ -15,6 +15,7 @@ All-in-one macOS productivity utility combining a Spotlight/Alfred-style command
   - Ignores password managers & concealed pasteboard types (1Password, Bitwarden, Keychain Access)
 - **Global App Switcher**:
   - Instant `⌥ + Key` (or custom shortcut) app switching & launching via Carbon `RegisterEventHotKey` (no Accessibility permission required)
+  - Per-profile **Google Chrome** shortcuts (bind distinct hotkeys like `⌥Q` and `⌥R` to specific Chrome profiles)
   - Hold `⌥` briefly to display a floating app HUD with running indicators
 - **Window Management**:
   - 18 Spectacle-compatible actions (halves with `1/2 → 2/3 → 1/3` cycling, fullscreen, center, quarters, thirds, multi-display proportional scaling, resize larger/smaller, per-app undo/redo)
