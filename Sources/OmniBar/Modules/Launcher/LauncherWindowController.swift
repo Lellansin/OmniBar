@@ -22,7 +22,8 @@ final class LauncherViewModel: ObservableObject {
 
     var configProvider: () -> OmniBarConfig = { OmniBarConfig() }
     var appsProvider: () -> [IndexedApp] = { [] }
-    var onExecuteItem: (LauncherItem) -> Void = { _ in }
+    var workflowsProvider: () -> [LoadedWorkflow] = { [] }
+    var onExecuteAction: (LauncherAction) -> Void = { _ in }
     var onLayoutNeedsUpdate: (() -> Void)?
 
     private var scriptFilterDebounceWorkItem: DispatchWorkItem?
@@ -51,36 +52,38 @@ final class LauncherViewModel: ObservableObject {
     func recomputeResults() {
         cancelScriptFilter()
         let config = configProvider()
+        let workflows = workflowsProvider()
 
-        if let active = LauncherEngine.activeScriptFilterCommand(query: query, config: config) {
-            runScriptFilter(command: active.command, argument: active.argument, config: config)
+        if let active = LauncherEngine.activeScriptFilterCommand(query: query, config: config, workflows: workflows) {
+            runScriptFilter(filter: active.filter, argument: active.argument, config: config)
             return
         }
 
         results = LauncherEngine.search(
             query: query,
             config: config,
-            apps: appsProvider()
+            apps: appsProvider(),
+            workflows: workflows
         )
         if selectedIndex >= results.count {
             selectedIndex = max(0, results.count - 1)
         }
     }
 
-    private func runScriptFilter(command: CustomCommand, argument: String, config: OmniBarConfig) {
+    private func runScriptFilter(filter: ActiveScriptFilter, argument: String, config: OmniBarConfig) {
         let runId = scriptFilterRunId
         var initialItems: [LauncherItem] = [
             LauncherItem(
-                id: "sf-loading-\(command.id.uuidString)",
-                title: "Searching \(command.title)...",
-                subtitle: argument.isEmpty ? "Running \(command.keyword)..." : "Query: \(argument)",
+                id: "sf-loading-\(filter.id)",
+                title: "Searching \(filter.title)...",
+                subtitle: argument.isEmpty ? "Running \(filter.keyword)..." : "Query: \(argument)",
                 badge: "Loading",
-                icon: .symbol(command.iconName, .accentColor),
+                icon: .symbol(filter.iconName, .accentColor),
                 action: .copyResult(argument),
                 score: 1000
             )
         ]
-        if let fallback = directFallbackItem(for: command, argument: argument) {
+        if let fallback = directFallbackItem(for: filter, argument: argument) {
             initialItems.append(fallback)
         }
         results = initialItems
@@ -88,28 +91,31 @@ final class LauncherViewModel: ObservableObject {
 
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.scriptFilterRunId == runId else { return }
-            self.executeScriptFilterProcess(command: command, argument: argument, config: config, runId: runId)
+            self.executeScriptFilterProcess(filter: filter, argument: argument, config: config, runId: runId)
         }
         scriptFilterDebounceWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
     }
 
     private func executeScriptFilterProcess(
-        command: CustomCommand,
+        filter: ActiveScriptFilter,
         argument: String,
         config: OmniBarConfig,
         runId: UInt64
     ) {
-        let script = command.payload
+        let script = filter.script
+        let workingDir = filter.workingDirectory
+        let extraEnv = filter.env
         let maxResults = max(4, config.launcher.maxResults)
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", script]
-            var env = ProcessInfo.processInfo.environment
-            env["OMNIBAR_QUERY"] = argument
-            process.environment = env
+            if let workingDir {
+                process.currentDirectoryURL = URL(fileURLWithPath: workingDir)
+            }
+            process.environment = Self.buildShellEnvironment(extra: extraEnv, query: argument)
 
             let outPipe = Pipe()
             let errPipe = Pipe()
@@ -142,26 +148,14 @@ final class LauncherViewModel: ObservableObject {
                         let parsed = ScriptFilterParser.parse(output: stdout)
                         let ranked = ScriptFilterParser.rank(parsed, query: argument)
                         var mapped: [LauncherItem] = ranked.prefix(maxResults).map { item in
-                            let resolvedURL = item.url ?? command.actionURLTemplate.map {
-                                ScriptFilterParser.resolveActionURL(template: $0, value: item.value)
-                            }
-                            let action: LauncherAction = resolvedURL.map { .openURL($0) } ?? .copyResult(item.value)
-                            return LauncherItem(
-                                id: "sf-\(item.id)",
-                                title: item.title,
-                                subtitle: resolvedURL ?? item.subtitle,
-                                badge: command.title,
-                                icon: .symbol(command.iconName, .accentColor),
-                                action: action,
-                                score: 1500
-                            )
+                            self.makeLauncherItem(from: item, filter: filter)
                         }
 
                         if mapped.isEmpty {
                             mapped.append(LauncherItem(
                                 id: "sf-empty",
-                                title: argument.isEmpty ? "No results from \(command.title)" : "No matching results for \"\(argument)\"",
-                                subtitle: command.subtitle.isEmpty ? command.payload : command.subtitle,
+                                title: argument.isEmpty ? "No results from \(filter.title)" : "No matching results for \"\(argument)\"",
+                                subtitle: filter.subtitle.isEmpty ? filter.script : filter.subtitle,
                                 badge: "Empty",
                                 icon: .symbol("tray", .secondary),
                                 action: .copyResult(argument),
@@ -169,7 +163,7 @@ final class LauncherViewModel: ObservableObject {
                             ))
                         }
 
-                        if let fallback = self.directFallbackItem(for: command, argument: argument),
+                        if let fallback = self.directFallbackItem(for: filter, argument: argument),
                            !parsed.contains(where: { $0.value.caseInsensitiveCompare(argument) == .orderedSame }),
                            mapped.count < maxResults {
                             mapped.append(fallback)
@@ -182,15 +176,15 @@ final class LauncherViewModel: ObservableObject {
                             .components(separatedBy: .newlines)
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                             .first { !$0.isEmpty } ?? "Exit status \(exitCode)"
-                        AppLogger.shared.log("ScriptFilter '\(command.title)' failed (\(exitCode)): \(rawMessage)")
+                        AppLogger.shared.log("ScriptFilter '\(filter.title)' failed (\(exitCode)): \(rawMessage)")
 
                         var items: [LauncherItem] = []
-                        if let fallback = self.directFallbackItem(for: command, argument: argument) {
+                        if let fallback = self.directFallbackItem(for: filter, argument: argument) {
                             items.append(fallback)
                         }
                         items.append(LauncherItem(
                             id: "sf-err",
-                            title: "\(command.title) error",
+                            title: "\(filter.title) error",
                             subtitle: rawMessage,
                             badge: "Error",
                             icon: .symbol("exclamationmark.triangle.fill", .orange),
@@ -205,14 +199,14 @@ final class LauncherViewModel: ObservableObject {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.scriptFilterRunId == runId else { return }
                     self.activeScriptFilterProcess = nil
-                    AppLogger.shared.log("ScriptFilter '\(command.title)' launch error: \(error.localizedDescription)")
+                    AppLogger.shared.log("ScriptFilter '\(filter.title)' launch error: \(error.localizedDescription)")
                     var items: [LauncherItem] = []
-                    if let fallback = self.directFallbackItem(for: command, argument: argument) {
+                    if let fallback = self.directFallbackItem(for: filter, argument: argument) {
                         items.append(fallback)
                     }
                     items.append(LauncherItem(
                         id: "sf-err",
-                        title: "\(command.title) failed",
+                        title: "\(filter.title) failed",
                         subtitle: error.localizedDescription,
                         badge: "Error",
                         icon: .symbol("exclamationmark.triangle.fill", .orange),
@@ -226,23 +220,104 @@ final class LauncherViewModel: ObservableObject {
         }
     }
 
-    private func directFallbackItem(for command: CustomCommand, argument: String) -> LauncherItem? {
+    private func makeLauncherItem(from item: ScriptFilterItem, filter: ActiveScriptFilter) -> LauncherItem {
+        let iconSymbol = item.icon ?? filter.iconName
+        let resolvedURL = item.url ?? filter.actionURLTemplate.map {
+            ScriptFilterParser.resolveActionURL(template: $0, value: item.value)
+        }
+
+        let primaryAction: LauncherAction
+        if item.action == "run" {
+            let cmd = item.runCommand ?? item.value
+            primaryAction = .runShell(
+                command: cmd,
+                title: item.title,
+                workingDirectory: filter.workingDirectory,
+                env: filter.env,
+                copyOutput: false
+            )
+        } else if item.action == "copy" {
+            primaryAction = .copyResult(item.value)
+        } else if let resolvedURL {
+            primaryAction = .openURL(resolvedURL)
+        } else {
+            primaryAction = .copyResult(item.value)
+        }
+
+        var altAction: LauncherAction?
+        var altHint: String?
+        if let cmdArg = item.cmdArg {
+            if item.cmdAction == "open" {
+                altAction = .openURL(cmdArg)
+            } else if item.cmdAction == "run" {
+                altAction = .runShell(
+                    command: cmdArg,
+                    title: item.cmdSubtitle ?? item.title,
+                    workingDirectory: filter.workingDirectory,
+                    env: filter.env,
+                    copyOutput: false
+                )
+            } else {
+                altAction = .copyResult(cmdArg)
+            }
+            altHint = item.cmdSubtitle ?? "Copy"
+        }
+
+        return LauncherItem(
+            id: "sf-\(item.id)",
+            title: item.title,
+            subtitle: item.subtitle.isEmpty ? (resolvedURL ?? item.value) : item.subtitle,
+            badge: filter.title,
+            icon: .symbol(iconSymbol, .accentColor),
+            action: primaryAction,
+            altAction: altAction,
+            altHint: altHint,
+            score: 1500
+        )
+    }
+
+    private func directFallbackItem(for filter: ActiveScriptFilter, argument: String) -> LauncherItem? {
         let trimmed = argument.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let template = command.actionURLTemplate,
+              let template = filter.actionURLTemplate,
               !template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
         let urlString = ScriptFilterParser.resolveActionURL(template: template, value: trimmed)
         return LauncherItem(
             id: "sf-direct-\(trimmed)",
-            title: "Open \"\(trimmed)\" in \(command.title)",
+            title: "Open \"\(trimmed)\" in \(filter.title)",
             subtitle: urlString,
             badge: "Direct",
             icon: .symbol("arrow.up.right.square", .blue),
             action: .openURL(urlString),
+            altAction: .copyResult(urlString),
+            altHint: "Copy link",
             score: 800
         )
+    }
+
+    nonisolated static func buildShellEnvironment(extra: [String: String], query: String) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var extraPaths = [
+            "\(home)/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin"
+        ]
+        let nvmDir = "\(home)/.nvm/versions/node"
+        if let versions = try? FileManager.default.contentsOfDirectory(atPath: nvmDir) {
+            for v in versions.sorted(by: >) {
+                extraPaths.append("\(nvmDir)/\(v)/bin")
+            }
+        }
+        let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = (extraPaths + [existingPath]).joined(separator: ":")
+        for (k, v) in extra {
+            env[k] = v
+        }
+        env["OMNIBAR_QUERY"] = query
+        return env
     }
 
     func moveSelection(_ delta: Int) {
@@ -253,13 +328,19 @@ final class LauncherViewModel: ObservableObject {
 
     func executeSelected() {
         guard results.indices.contains(selectedIndex) else { return }
-        onExecuteItem(results[selectedIndex])
+        onExecuteAction(results[selectedIndex].action)
+    }
+
+    func executeSelectedAlternate() {
+        guard results.indices.contains(selectedIndex) else { return }
+        let item = results[selectedIndex]
+        onExecuteAction(item.altAction ?? item.action)
     }
 
     func executeIndex(_ index: Int) {
         guard results.indices.contains(index) else { return }
         selectedIndex = index
-        onExecuteItem(results[index])
+        onExecuteAction(results[index].action)
     }
 }
 
@@ -284,6 +365,9 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     var appsProvider: () -> [IndexedApp] = { [] } {
         didSet { viewModel.appsProvider = appsProvider }
     }
+    var workflowsProvider: () -> [LoadedWorkflow] = { [] } {
+        didSet { viewModel.workflowsProvider = workflowsProvider }
+    }
     var onBuiltInAction: (LauncherBuiltInAction) -> Void = { _ in }
     var onWindowAction: (WindowAction) -> Void = { _ in }
 
@@ -307,8 +391,8 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.contentView = hostingView
 
-        viewModel.onExecuteItem = { [weak self] item in
-            self?.execute(item)
+        viewModel.onExecuteAction = { [weak self] action in
+            self?.execute(action)
         }
         viewModel.onLayoutNeedsUpdate = { [weak self] in
             self?.updatePanelHeight()
@@ -404,7 +488,11 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                 self.viewModel.moveSelection(-1)
                 return nil
             case 36, 76: // Return / Keypad Enter
-                self.viewModel.executeSelected()
+                if flags.contains(.command) {
+                    self.viewModel.executeSelectedAlternate()
+                } else {
+                    self.viewModel.executeSelected()
+                }
                 return nil
             case 45 where flags == .control: // Ctrl+N
                 self.viewModel.moveSelection(1)
@@ -438,11 +526,17 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func execute(_ item: LauncherItem) {
-        switch item.action {
+    private func execute(_ action: LauncherAction) {
+        switch action {
         case .openApp(let app):
             dismiss()
             openApplication(at: app.path, bundleId: app.bundleIdentifier, name: app.name)
+
+        case .triggerKeyword(let keyword):
+            let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                viewModel.query = trimmed + " "
+            }
 
         case .openURL(let urlString):
             dismiss()
@@ -471,11 +565,21 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
             dismiss()
             onBuiltInAction(builtIn)
 
-        case .windowAction(let action):
+        case .windowAction(let winAction):
             dismiss()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                self?.onWindowAction(action)
+                self?.onWindowAction(winAction)
             }
+
+        case .runShell(let command, let title, let workingDirectory, let env, let copyOutput):
+            runShellCommand(
+                command,
+                title: title,
+                argument: "",
+                workingDirectory: workingDirectory,
+                extraEnv: env,
+                copyOutput: copyOutput
+            )
 
         case .customCommand(let cmd, let argument):
             executeCustomCommand(cmd, argument: argument)
@@ -514,7 +618,14 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                 query: argument,
                 urlEncode: false
             )
-            runShellCommand(commandText, title: cmd.title, argument: argument, copyOutput: cmd.copyOutputToClipboard)
+            runShellCommand(
+                commandText,
+                title: cmd.title,
+                argument: argument,
+                workingDirectory: nil,
+                extraEnv: [:],
+                copyOutput: cmd.copyOutputToClipboard
+            )
 
         case .scriptFilter:
             let kw = cmd.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -524,15 +635,33 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func runShellCommand(_ script: String, title: String, argument: String, copyOutput: Bool) {
+    private func runShellCommand(
+        _ script: String,
+        title: String,
+        argument: String,
+        workingDirectory: String?,
+        extraEnv: [String: String],
+        copyOutput: Bool
+    ) {
         viewModel.statusToast = "Running \(title)..."
+        if !copyOutput {
+            // For interactive commands (like browser login), auto-close Launcher shortly if process stays open
+            let work = DispatchWorkItem { [weak self] in
+                self?.dismiss()
+            }
+            autoDismissWorkItem?.cancel()
+            autoDismissWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: work)
+        }
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", script]
-            var env = ProcessInfo.processInfo.environment
-            env["OMNIBAR_QUERY"] = argument
-            process.environment = env
+            if let workingDirectory {
+                process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
+            }
+            process.environment = LauncherViewModel.buildShellEnvironment(extra: extraEnv, query: argument)
 
             let pipe = Pipe()
             process.standardOutput = pipe
@@ -555,19 +684,26 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                             AppLogger.shared.log("Launcher shell '\(title)' copied: \(output)")
                             self.showToastAndDismiss("Copied: \(preview)", delay: 0.75)
                         } else {
-                            AppLogger.shared.log("Launcher shell '\(title)' finished (exit 0)")
-                            self.showToastAndDismiss("Done: \(title)", delay: 0.55)
+                            let note = output.isEmpty ? "Done: \(title)" : output
+                            AppLogger.shared.log("Launcher shell '\(title)' finished (exit 0): \(output)")
+                            if self.isVisible {
+                                self.showToastAndDismiss(note, delay: 0.65)
+                            }
                         }
                     } else {
                         let msg = output.isEmpty ? "exit \(exitCode)" : output
                         AppLogger.shared.log("Launcher shell '\(title)' failed: \(msg)")
-                        self.showToastAndDismiss("Failed: \(msg)", delay: 1.2)
+                        if self.isVisible {
+                            self.showToastAndDismiss("Failed: \(msg)", delay: 1.2)
+                        }
                     }
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
                     AppLogger.shared.log("Launcher shell '\(title)' error: \(error.localizedDescription)")
-                    self?.showToastAndDismiss("Error: \(error.localizedDescription)", delay: 1.2)
+                    if self?.isVisible == true {
+                        self?.showToastAndDismiss("Error: \(error.localizedDescription)", delay: 1.2)
+                    }
                 }
             }
         }

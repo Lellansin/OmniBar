@@ -6,19 +6,37 @@ public struct ScriptFilterItem: Identifiable, Equatable, Sendable {
     public let subtitle: String
     public let value: String
     public let url: String?
+    public let action: String?
+    public let runCommand: String?
+    public let icon: String?
+    public let cmdArg: String?
+    public let cmdSubtitle: String?
+    public let cmdAction: String?
 
     public init(
         id: String,
         title: String,
         subtitle: String,
         value: String,
-        url: String? = nil
+        url: String? = nil,
+        action: String? = nil,
+        runCommand: String? = nil,
+        icon: String? = nil,
+        cmdArg: String? = nil,
+        cmdSubtitle: String? = nil,
+        cmdAction: String? = nil
     ) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.value = value
         self.url = url
+        self.action = action
+        self.runCommand = runCommand
+        self.icon = icon
+        self.cmdArg = cmdArg
+        self.cmdSubtitle = cmdSubtitle
+        self.cmdAction = cmdAction
     }
 }
 
@@ -48,8 +66,7 @@ public enum ScriptFilterParser {
                     id: "line-\(index)-\(line)",
                     title: line,
                     subtitle: line,
-                    value: line,
-                    url: nil
+                    value: line
                 )
             }
     }
@@ -126,12 +143,32 @@ public enum ScriptFilterParser {
             }
 
             let url = stringValue(dict["url"])
+            let action = stringValue(dict["action"])
+            let runCommand = stringValue(dict["runCommand"])
+            let icon = stringValue(dict["icon"])
+
+            var cmdArg: String?
+            var cmdSubtitle: String?
+            var cmdAction: String?
+            if let mods = dict["mods"] as? [String: Any],
+               let cmdMod = mods["cmd"] as? [String: Any] {
+                cmdArg = stringValue(cmdMod["arg"])
+                cmdSubtitle = stringValue(cmdMod["subtitle"])
+                cmdAction = stringValue(cmdMod["action"])
+            }
+
             results.append(ScriptFilterItem(
                 id: "json-\(index)-\(value)",
                 title: title,
                 subtitle: subtitle,
                 value: value,
-                url: url
+                url: url,
+                action: action,
+                runCommand: runCommand,
+                icon: icon,
+                cmdArg: cmdArg,
+                cmdSubtitle: cmdSubtitle,
+                cmdAction: cmdAction
             ))
         }
         return results

@@ -11,6 +11,11 @@ struct LauncherView: View {
         return min(CGFloat(viewModel.results.count) * 50 + 14, 414)
     }
 
+    private var selectedAltHint: String? {
+        guard viewModel.results.indices.contains(viewModel.selectedIndex) else { return nil }
+        return viewModel.results[viewModel.selectedIndex].altHint
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -18,7 +23,7 @@ struct LauncherView: View {
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                TextField("Search apps, commands, math, or web...", text: $viewModel.query)
+                TextField("Search apps, commands, workflows, or math...", text: $viewModel.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 20, weight: .regular))
                     .focused($isSearchFocused)
@@ -75,7 +80,11 @@ struct LauncherView: View {
                                 .id(item.id)
                                 .onTapGesture {
                                     viewModel.selectedIndex = index
-                                    viewModel.executeSelected()
+                                    if NSEvent.modifierFlags.contains(.command) {
+                                        viewModel.executeSelectedAlternate()
+                                    } else {
+                                        viewModel.executeSelected()
+                                    }
                                 }
                             }
                         }
@@ -95,8 +104,11 @@ struct LauncherView: View {
 
             Divider()
 
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 FooterHint(keys: "↩", label: "Run")
+                if let altHint = selectedAltHint {
+                    FooterHint(keys: "⌘↩", label: altHint)
+                }
                 FooterHint(keys: "↑↓", label: "Navigate")
                 FooterHint(keys: "⌘1-9", label: "Quick Run")
                 FooterHint(keys: "⎋", label: "Close")
@@ -205,6 +217,7 @@ private struct FooterHint: View {
             Text(label)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 }

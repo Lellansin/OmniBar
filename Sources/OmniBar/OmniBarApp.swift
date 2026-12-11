@@ -11,8 +11,10 @@ final class OmniBarAppState: ObservableObject {
     @Published var menuBarStatusMessage: String?
     @Published var isAccessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
     @Published var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
+    @Published var workflows: [LoadedWorkflow] = []
 
     private let store = ConfigStore()
+    private let workflowLoader = WorkflowLoader()
     private let hotKeyManager = HotKeyManager()
     private let menuBarController = MenuBarController()
     private let windowManager = WindowManager()
@@ -65,6 +67,9 @@ final class OmniBarAppState: ObservableObject {
         launcherController.appsProvider = { [weak self] in
             self?.appIndex.apps ?? []
         }
+        launcherController.workflowsProvider = { [weak self] in
+            self?.workflows ?? []
+        }
         launcherController.onBuiltInAction = { [weak self] builtIn in
             guard let self else { return }
             switch builtIn {
@@ -76,6 +81,8 @@ final class OmniBarAppState: ObservableObject {
                 self.showHUD()
             case .refreshAppIndex:
                 self.appIndex.refresh()
+            case .reloadWorkflows:
+                self.reloadWorkflows()
             case .quitOmniBar:
                 NSApp.terminate(nil)
             }
@@ -116,6 +123,7 @@ final class OmniBarAppState: ObservableObject {
         isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         appIndex.refresh()
+        reloadWorkflows()
         hotKeyManager.apply(config: config)
         let forcePositions = shouldForceApplyImportedPositions
         shouldForceApplyImportedPositions = false
@@ -238,6 +246,37 @@ final class OmniBarAppState: ObservableObject {
     func removeCustomCommand(id: UUID) {
         config.launcher.customCommands.removeAll { $0.id == id }
         saveAndApplyConfig()
+    }
+
+    func reloadWorkflows() {
+        try? workflowLoader.ensureDirectoryExists()
+        workflows = workflowLoader.loadWorkflows()
+        AppLogger.shared.log("WorkflowLoader: Loaded \(workflows.count) workflow(s)")
+    }
+
+    func setWorkflowEnabled(id: String, enabled: Bool) {
+        guard let idx = workflows.firstIndex(where: { $0.id == id }) else { return }
+        workflows[idx].manifest.enabled = enabled
+        do {
+            try workflowLoader.saveManifest(workflows[idx].manifest, in: workflows[idx].directoryURL)
+        } catch {
+            AppLogger.shared.log("Failed to save workflow \(id): \(error.localizedDescription)")
+        }
+    }
+
+    func updateWorkflowEnv(id: String, key: String, value: String) {
+        guard let idx = workflows.firstIndex(where: { $0.id == id }) else { return }
+        workflows[idx].manifest.env[key] = value
+        do {
+            try workflowLoader.saveManifest(workflows[idx].manifest, in: workflows[idx].directoryURL)
+        } catch {
+            AppLogger.shared.log("Failed to save workflow env \(id): \(error.localizedDescription)")
+        }
+    }
+
+    func openWorkflowsFolder() {
+        try? workflowLoader.ensureDirectoryExists()
+        NSWorkspace.shared.open(workflowLoader.workflowsDirectory)
     }
 
     func toggleMenuBar() {

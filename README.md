@@ -8,6 +8,7 @@ All-in-one macOS productivity utility combining a Spotlight/Alfred-style command
   - Fuzzy application search across `/Applications`, `/System/Applications`, and `~/Applications`
   - Live math calculator (`2 + 3 * 4`, `= (10 + 5) / 2`) with instant clipboard copy
   - Custom commands: **Open URL** (`{query}` templates), **Shell Command** (`OMNIBAR_QUERY` + clipboard copy), **Open File / Folder**, and Alfred-style **Script Filter** (JSON array / `{"items": [...]}` / plain lines with exact-match ranking)
+  - **Pluggable Workflows**: Drop `workflow.json` plugins into `~/Library/Application Support/OmniBar/workflows/<id>/` (e.g. [omnibar-feishu-docs](https://github.com/Lellansin/omnibar-feishu-docs))
 - **Global App Switcher**:
   - Instant `⌥ + Key` (or custom shortcut) app switching & launching via Carbon `RegisterEventHotKey` (no Accessibility permission required)
   - Hold `⌥` briefly to display a floating app HUD with running indicators

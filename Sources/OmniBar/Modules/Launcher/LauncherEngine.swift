@@ -13,17 +13,32 @@ enum LauncherBuiltInAction {
     case toggleMenuBar
     case showSwitcherHUD
     case refreshAppIndex
+    case reloadWorkflows
     case quitOmniBar
 }
 
 enum LauncherAction {
     case openApp(IndexedApp)
     case customCommand(CustomCommand, argument: String)
+    case triggerKeyword(String)
     case openURL(String)
     case copyResult(String)
+    case runShell(command: String, title: String, workingDirectory: String?, env: [String: String], copyOutput: Bool)
     case builtIn(LauncherBuiltInAction)
     case windowAction(WindowAction)
     case webSearch(String)
+}
+
+struct ActiveScriptFilter {
+    let id: String
+    let title: String
+    let keyword: String
+    let subtitle: String
+    let script: String
+    let actionURLTemplate: String?
+    let iconName: String
+    let workingDirectory: String?
+    let env: [String: String]
 }
 
 struct LauncherItem: Identifiable {
@@ -33,32 +48,93 @@ struct LauncherItem: Identifiable {
     let badge: String
     let icon: LauncherIcon
     let action: LauncherAction
+    let altAction: LauncherAction?
+    let altHint: String?
     let score: Int
+
+    init(
+        id: String,
+        title: String,
+        subtitle: String,
+        badge: String,
+        icon: LauncherIcon,
+        action: LauncherAction,
+        altAction: LauncherAction? = nil,
+        altHint: String? = nil,
+        score: Int
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.badge = badge
+        self.icon = icon
+        self.action = action
+        self.altAction = altAction
+        self.altHint = altHint
+        self.score = score
+    }
 }
 
 enum LauncherEngine {
-    static func activeScriptFilterCommand(query: String, config: OmniBarConfig) -> (command: CustomCommand, argument: String)? {
+    static func activeScriptFilterCommand(
+        query: String,
+        config: OmniBarConfig,
+        workflows: [LoadedWorkflow]
+    ) -> (filter: ActiveScriptFilter, argument: String)? {
         let parsed = LauncherMatcher.parseQuery(query)
         guard !parsed.keyword.isEmpty else { return nil }
+
         if let cmd = config.launcher.customCommands.first(where: {
             $0.kind == .scriptFilter &&
             $0.keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == parsed.keyword
         }) {
-            return (cmd, parsed.argument)
+            let filter = ActiveScriptFilter(
+                id: "cmd-\(cmd.id.uuidString)",
+                title: cmd.title,
+                keyword: cmd.keyword,
+                subtitle: cmd.subtitle,
+                script: cmd.payload,
+                actionURLTemplate: cmd.actionURLTemplate,
+                iconName: cmd.iconName,
+                workingDirectory: nil,
+                env: [:]
+            )
+            return (filter, parsed.argument)
         }
+
+        for wf in workflows where wf.manifest.enabled {
+            if let trigger = wf.manifest.triggers.first(where: {
+                $0.keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == parsed.keyword
+            }) {
+                let filter = ActiveScriptFilter(
+                    id: "wf-\(wf.manifest.id)-\(trigger.keyword)",
+                    title: trigger.title,
+                    keyword: trigger.keyword,
+                    subtitle: trigger.subtitle,
+                    script: trigger.script,
+                    actionURLTemplate: trigger.actionURLTemplate,
+                    iconName: trigger.icon ?? wf.manifest.icon,
+                    workingDirectory: wf.directoryURL.path,
+                    env: wf.manifest.env
+                )
+                return (filter, parsed.argument)
+            }
+        }
+
         return nil
     }
 
     static func search(
         query: String,
         config: OmniBarConfig,
-        apps: [IndexedApp]
+        apps: [IndexedApp],
+        workflows: [LoadedWorkflow]
     ) -> [LauncherItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let maxResults = max(4, config.launcher.maxResults)
 
         if trimmed.isEmpty {
-            return defaultSuggestions(config: config, apps: apps, limit: maxResults)
+            return defaultSuggestions(config: config, apps: apps, workflows: workflows, limit: maxResults)
         }
 
         var results: [LauncherItem] = []
@@ -77,7 +153,29 @@ enum LauncherEngine {
             ))
         }
 
-        // 2. Custom Commands
+        // 2. Pluggable Workflow triggers
+        for wf in workflows where wf.manifest.enabled {
+            for trigger in wf.manifest.triggers {
+                let kw = trigger.keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let s1 = LauncherMatcher.fuzzyScore(query: trimmed, target: kw)
+                let s2 = LauncherMatcher.fuzzyScore(query: trimmed, target: trigger.title)
+                let s3 = LauncherMatcher.fuzzyScore(query: trimmed, target: wf.manifest.name).map { $0 - 80 }
+                if let score = [s1, s2, s3].compactMap({ $0 }).max() {
+                    let sub = trigger.subtitle.isEmpty ? wf.manifest.name : "[\(trigger.keyword)] \(trigger.subtitle)"
+                    results.append(LauncherItem(
+                        id: "wf-\(wf.manifest.id)-\(trigger.keyword)",
+                        title: trigger.title,
+                        subtitle: sub,
+                        badge: wf.manifest.name,
+                        icon: .symbol(trigger.icon ?? wf.manifest.icon, .accentColor),
+                        action: .triggerKeyword(trigger.keyword),
+                        score: score + 20
+                    ))
+                }
+            }
+        }
+
+        // 3. Custom Commands
         for cmd in config.launcher.customCommands {
             let kw = cmd.keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let cmdScore: Int?
@@ -117,7 +215,7 @@ enum LauncherEngine {
             }
         }
 
-        // 3. Installed Applications
+        // 4. Installed Applications
         let runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         let pinnedPaths = Set(config.shortcuts.map {
             URL(fileURLWithPath: $0.appPath).resolvingSymlinksInPath().standardizedFileURL.path
@@ -146,12 +244,13 @@ enum LauncherEngine {
             }
         }
 
-        // 4. Built-in OmniBar commands
+        // 5. Built-in OmniBar commands
         let builtIns: [(id: String, title: String, subtitle: String, icon: String, action: LauncherBuiltInAction)] = [
-            ("builtin-settings", "OmniBar Settings", "Configure shortcuts, launcher, and menu bar", "gearshape.fill", .openSettings),
+            ("builtin-settings", "OmniBar Settings", "Configure shortcuts, launcher, and workflows", "gearshape.fill", .openSettings),
             ("builtin-menubar", "Toggle Menu Bar Items", "Expand or collapse hidden menu bar icons", "menubar.rectangle", .toggleMenuBar),
             ("builtin-hud", "Show App Switcher HUD", "Display configured app switcher overlay", "square.grid.3x3.fill", .showSwitcherHUD),
             ("builtin-reindex", "Refresh Application Index", "Rescan installed applications", "arrow.clockwise", .refreshAppIndex),
+            ("builtin-workflows", "Reload Workflows", "Reload workflow plugins from disk", "puzzlepiece.extension", .reloadWorkflows),
             ("builtin-quit", "Quit OmniBar", "Exit OmniBar completely", "power", .quitOmniBar)
         ]
         for entry in builtIns {
@@ -168,7 +267,7 @@ enum LauncherEngine {
             }
         }
 
-        // 5. Window Management actions
+        // 6. Window Management actions
         if config.windowManager.enabled {
             for action in WindowAction.allCases {
                 let target = "Window \(action.displayName)"
@@ -194,7 +293,7 @@ enum LauncherEngine {
 
         var limited = Array(results.prefix(maxResults))
 
-        // 6. Fallback web search when nothing exact matched
+        // 7. Fallback web search
         if limited.isEmpty || (limited.first?.score ?? 0) < 900 {
             if limited.count < maxResults {
                 limited.append(LauncherItem(
@@ -215,9 +314,25 @@ enum LauncherEngine {
     private static func defaultSuggestions(
         config: OmniBarConfig,
         apps: [IndexedApp],
+        workflows: [LoadedWorkflow],
         limit: Int
     ) -> [LauncherItem] {
         var items: [LauncherItem] = []
+
+        for wf in workflows where wf.manifest.enabled {
+            for trigger in wf.manifest.triggers.prefix(3) {
+                let sub = trigger.subtitle.isEmpty ? wf.manifest.name : "[\(trigger.keyword)] \(trigger.subtitle)"
+                items.append(LauncherItem(
+                    id: "wf-\(wf.manifest.id)-\(trigger.keyword)",
+                    title: trigger.title,
+                    subtitle: sub,
+                    badge: wf.manifest.name,
+                    icon: .symbol(trigger.icon ?? wf.manifest.icon, .accentColor),
+                    action: .triggerKeyword(trigger.keyword),
+                    score: 550
+                ))
+            }
+        }
 
         for cmd in config.launcher.customCommands.prefix(4) {
             let kw = cmd.keyword.isEmpty ? "" : "[\(cmd.keyword)] "
