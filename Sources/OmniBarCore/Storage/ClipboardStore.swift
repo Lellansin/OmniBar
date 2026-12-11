@@ -198,7 +198,17 @@ public final class ClipboardStore: @unchecked Sendable {
         into items: inout [ClipboardItem],
         maxItems: Int
     ) -> [String] {
-        let limit = max(10, maxItems)
+        let config = ClipboardConfig(retentionMode: .count, maxItems: maxItems)
+        return upsert(newItem, into: &items, config: config, now: newItem.copiedAt)
+    }
+
+    @discardableResult
+    public static func upsert(
+        _ newItem: ClipboardItem,
+        into items: inout [ClipboardItem],
+        config: ClipboardConfig,
+        now: Date = Date()
+    ) -> [String] {
         var evictedImageFilenames: [String] = []
 
         if let existingIdx = items.firstIndex(where: { $0.contentHash == newItem.contentHash && $0.kind == newItem.kind }) {
@@ -217,18 +227,46 @@ public final class ClipboardStore: @unchecked Sendable {
         }
 
         items = sorted(items)
+        evictedImageFilenames.append(contentsOf: prune(items: &items, config: config, now: now))
+        return evictedImageFilenames
+    }
 
-        while items.count > limit {
-            if let unpinnedIdx = items.lastIndex(where: { !$0.isPinned }) {
-                let removed = items.remove(at: unpinnedIdx)
-                if let img = removed.imageFilename {
+    @discardableResult
+    public static func prune(
+        items: inout [ClipboardItem],
+        config: ClipboardConfig,
+        now: Date = Date()
+    ) -> [String] {
+        var evictedImageFilenames: [String] = []
+
+        switch config.retentionMode {
+        case .count:
+            let limit = max(10, config.maxItems)
+            while items.count > limit {
+                if let unpinnedIdx = items.lastIndex(where: { !$0.isPinned }) {
+                    let removed = items.remove(at: unpinnedIdx)
+                    if let img = removed.imageFilename {
+                        evictedImageFilenames.append(img)
+                    }
+                } else {
+                    let removed = items.removeLast()
+                    if let img = removed.imageFilename {
+                        evictedImageFilenames.append(img)
+                    }
+                }
+            }
+
+        case .days:
+            let days = max(1, config.retentionDays)
+            let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+            items.removeAll { item in
+                guard !item.isPinned, item.copiedAt < cutoff else {
+                    return false
+                }
+                if let img = item.imageFilename {
                     evictedImageFilenames.append(img)
                 }
-            } else {
-                let removed = items.removeLast()
-                if let img = removed.imageFilename {
-                    evictedImageFilenames.append(img)
-                }
+                return true
             }
         }
 

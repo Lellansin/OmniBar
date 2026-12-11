@@ -167,6 +167,7 @@ final class OmniBarAppState: ObservableObject {
         }
         hotKeyManager.apply(config: config)
         menuBarController.apply(config: config.menuBar)
+        clipboardManager.pruneIfNeeded()
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

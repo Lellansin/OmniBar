@@ -14,6 +14,7 @@ final class ClipboardManager: ObservableObject {
     private var configProvider: () -> ClipboardConfig = { ClipboardConfig() }
     private var lastObservedChangeCount: Int
     private var lastInternalChangeCount: Int?
+    private var lastPeriodicPruneAt: Date = .distantPast
 
     private static let concealedTypes: Set<String> = [
         "org.nspasteboard.ConcealedType",
@@ -35,6 +36,7 @@ final class ClipboardManager: ObservableObject {
     func start(configProvider: @escaping () -> ClipboardConfig) {
         self.configProvider = configProvider
         stop()
+        pruneIfNeeded()
         lastObservedChangeCount = NSPasteboard.general.changeCount
         let pollTimer = Timer(timeInterval: 0.45, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -60,6 +62,18 @@ final class ClipboardManager: ObservableObject {
         guard let image = NSImage(contentsOf: url) else { return nil }
         imageCache.setObject(image, forKey: key)
         return image
+    }
+
+    func pruneIfNeeded(now: Date = Date()) {
+        let beforeCount = items.count
+        let evicted = ClipboardStore.prune(items: &items, config: configProvider(), now: now)
+        lastPeriodicPruneAt = now
+        if !evicted.isEmpty {
+            deleteEvictedImages(evicted)
+        }
+        if items.count != beforeCount {
+            persistItemsAsync()
+        }
     }
 
     func togglePin(id: UUID) {
@@ -139,7 +153,7 @@ final class ClipboardManager: ObservableObject {
 
         var updated = item
         updated.copiedAt = Date()
-        let evicted = ClipboardStore.upsert(updated, into: &items, maxItems: configProvider().maxItems)
+        let evicted = ClipboardStore.upsert(updated, into: &items, config: configProvider())
         deleteEvictedImages(evicted)
         persistItemsAsync()
     }
@@ -165,6 +179,13 @@ final class ClipboardManager: ObservableObject {
 
     private func pollPasteboard() {
         let config = configProvider()
+        let now = Date()
+        if config.enabled,
+           config.retentionMode == .days,
+           now.timeIntervalSince(lastPeriodicPruneAt) >= 60 {
+            pruneIfNeeded(now: now)
+        }
+
         let pb = NSPasteboard.general
         let currentCount = pb.changeCount
         guard currentCount != lastObservedChangeCount else { return }
@@ -202,7 +223,7 @@ final class ClipboardManager: ObservableObject {
             return
         }
 
-        let evicted = ClipboardStore.upsert(newItem, into: &items, maxItems: config.maxItems)
+        let evicted = ClipboardStore.upsert(newItem, into: &items, config: config)
         deleteEvictedImages(evicted)
         persistItemsAsync()
     }

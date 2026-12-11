@@ -16,7 +16,9 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(config.clipboard.toggleKeyCode, 8)
         XCTAssertEqual(config.clipboard.toggleKeyDisplay, "C")
         XCTAssertEqual(config.clipboard.formattedShortcut, "⇧⌘C")
+        XCTAssertEqual(config.clipboard.retentionMode, .count)
         XCTAssertEqual(config.clipboard.maxItems, 200)
+        XCTAssertEqual(config.clipboard.retentionDays, 7)
         XCTAssertTrue(config.clipboard.autoPaste)
         XCTAssertTrue(config.clipboard.ignoreConcealed)
     }
@@ -134,5 +136,66 @@ final class ClipboardTests: XCTestCase {
         let deletedImg = ClipboardStore.delete(id: imageId, from: &mutableLoaded)
         XCTAssertEqual(deletedImg, "shot.png")
         XCTAssertTrue(mutableLoaded.isEmpty)
+    }
+
+    func testTimeBasedRetentionPrunesExpiredUnpinnedAndKeepsPinned() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let day: TimeInterval = 86_400
+
+        let oldPinned = ClipboardItem(
+            kind: .text,
+            text: "old-pinned",
+            contentHash: "p1",
+            copiedAt: now.addingTimeInterval(-45 * day),
+            isPinned: true
+        )
+        let expiredImage = ClipboardItem(
+            kind: .image,
+            imageFilename: "expired-10d.png",
+            contentHash: "img10",
+            copiedAt: now.addingTimeInterval(-10 * day)
+        )
+        let expired2d = ClipboardItem(
+            kind: .text,
+            text: "expired-2d",
+            contentHash: "t2",
+            copiedAt: now.addingTimeInterval(-2 * day)
+        )
+        let recent12h = ClipboardItem(
+            kind: .text,
+            text: "recent-12h",
+            contentHash: "t12h",
+            copiedAt: now.addingTimeInterval(-12 * 3600)
+        )
+
+        // 14-day retention keeps 10d & 2d & 12h & pinned
+        var items14 = [oldPinned, recent12h, expired2d, expiredImage]
+        let evicted14 = ClipboardStore.prune(
+            items: &items14,
+            config: ClipboardConfig(retentionMode: .days, retentionDays: 14),
+            now: now
+        )
+        XCTAssertEqual(evicted14, [])
+        XCTAssertEqual(items14.count, 4)
+
+        // 7-day retention evicts 10d image while keeping 2d, 12h, and old pinned
+        var items7 = [oldPinned, recent12h, expired2d, expiredImage]
+        let evicted7 = ClipboardStore.prune(
+            items: &items7,
+            config: ClipboardConfig(retentionMode: .days, retentionDays: 7),
+            now: now
+        )
+        XCTAssertEqual(evicted7, ["expired-10d.png"])
+        XCTAssertEqual(Set(items7.map(\.contentHash)), ["p1", "t2", "t12h"])
+
+        // 1-day retention evicts 10d image and 2d text, keeping 12h and old pinned
+        var items1 = [oldPinned, recent12h, expired2d, expiredImage]
+        let evicted1 = ClipboardStore.prune(
+            items: &items1,
+            config: ClipboardConfig(retentionMode: .days, retentionDays: 1),
+            now: now
+        )
+        XCTAssertEqual(evicted1, ["expired-10d.png"])
+        XCTAssertEqual(Set(items1.map(\.contentHash)), ["p1", "t12h"])
     }
 }

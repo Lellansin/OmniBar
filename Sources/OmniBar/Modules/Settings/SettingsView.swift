@@ -1020,6 +1020,7 @@ private struct ClipboardSettingsPane: View {
     @ObservedObject var clipboardManager: ClipboardManager
 
     private let maxItemChoices = [50, 100, 200, 500, 1000]
+    private let retentionDayChoices = [1, 7, 14, 30]
 
     var body: some View {
         SettingsPageContainer(
@@ -1088,22 +1089,68 @@ private struct ClipboardSettingsPane: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("History Limit")
+                            Text("Retention Policy")
                                 .font(.system(size: 13, weight: .medium))
-                            Text("Pinned items are kept when pruning older unpinned entries")
+                            Text("Prune older unpinned history by maximum item count or age")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Picker("", selection: $appState.config.clipboard.maxItems) {
-                            ForEach(maxItemChoices, id: \.self) { count in
-                                Text("\(count) items").tag(count)
+                        Picker("", selection: $appState.config.clipboard.retentionMode) {
+                            ForEach(ClipboardRetentionMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
                             }
                         }
                         .labelsHidden()
-                        .frame(width: 130)
-                        .onChange(of: appState.config.clipboard.maxItems) { _, _ in
+                        .frame(width: 150)
+                        .onChange(of: appState.config.clipboard.retentionMode) { _, _ in
                             appState.saveAndApplyConfig()
+                        }
+                    }
+
+                    Divider()
+
+                    if appState.config.clipboard.retentionMode == .count {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("History Limit")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("Pinned items are kept when pruning older unpinned entries")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Picker("", selection: $appState.config.clipboard.maxItems) {
+                                ForEach(maxItemChoices, id: \.self) { count in
+                                    Text("\(count) items").tag(count)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 150)
+                            .onChange(of: appState.config.clipboard.maxItems) { _, _ in
+                                appState.saveAndApplyConfig()
+                            }
+                        }
+                    } else {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Keep History For")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("Pinned items are always kept regardless of age")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Picker("", selection: $appState.config.clipboard.retentionDays) {
+                                ForEach(retentionDayChoices, id: \.self) { days in
+                                    Text(days == 1 ? "Last 1 day" : "Last \(days) days").tag(days)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 150)
+                            .onChange(of: appState.config.clipboard.retentionDays) { _, _ in
+                                appState.saveAndApplyConfig()
+                            }
                         }
                     }
 
