@@ -8,6 +8,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
     public var windowManager: WindowManagerConfig
     public var launcher: LauncherConfig
     public var clipboard: ClipboardConfig
+    public var browserRouter: BrowserRouterConfig
     public var hudEnabled: Bool
     public var hudHoldDelayMs: Int
     public var toggleHideIfFrontmost: Bool
@@ -23,6 +24,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
         windowManager: WindowManagerConfig = WindowManagerConfig(),
         launcher: LauncherConfig = LauncherConfig(),
         clipboard: ClipboardConfig = ClipboardConfig(),
+        browserRouter: BrowserRouterConfig = BrowserRouterConfig(),
         hudEnabled: Bool = true,
         hudHoldDelayMs: Int = 180,
         toggleHideIfFrontmost: Bool = true,
@@ -37,6 +39,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
         self.windowManager = windowManager
         self.launcher = launcher
         self.clipboard = clipboard
+        self.browserRouter = browserRouter
         self.hudEnabled = hudEnabled
         self.hudHoldDelayMs = hudHoldDelayMs
         self.toggleHideIfFrontmost = toggleHideIfFrontmost
@@ -54,6 +57,7 @@ public struct OmniBarConfig: Codable, Equatable, Sendable {
         self.windowManager = try container.decodeIfPresent(WindowManagerConfig.self, forKey: .windowManager) ?? WindowManagerConfig()
         self.launcher = try container.decodeIfPresent(LauncherConfig.self, forKey: .launcher) ?? LauncherConfig()
         self.clipboard = try container.decodeIfPresent(ClipboardConfig.self, forKey: .clipboard) ?? ClipboardConfig()
+        self.browserRouter = try container.decodeIfPresent(BrowserRouterConfig.self, forKey: .browserRouter) ?? BrowserRouterConfig()
         self.hudEnabled = try container.decodeIfPresent(Bool.self, forKey: .hudEnabled) ?? true
         self.hudHoldDelayMs = try container.decodeIfPresent(Int.self, forKey: .hudHoldDelayMs) ?? 180
         self.toggleHideIfFrontmost = try container.decodeIfPresent(Bool.self, forKey: .toggleHideIfFrontmost) ?? true

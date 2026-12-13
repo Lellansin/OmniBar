@@ -20,6 +20,9 @@ All-in-one macOS productivity utility combining a Spotlight/Alfred-style command
 - **Window Management**:
   - 18 Spectacle-compatible actions (halves with `1/2 → 2/3 → 1/3` cycling, fullscreen, center, quarters, thirds, multi-display proportional scaling, resize larger/smaller, per-app undo/redo)
   - Requires macOS Accessibility permission
+- **URL Router** (Finicky-compatible):
+  - Registers as a macOS default browser handler (`http` / `https`), rewrites matching URLs (scheme/host/path prefix), and dispatches links by regex, wildcard, or scheme to specific browsers or **Google Chrome** profiles
+  - One-click import from local `~/.finicky.js` and built-in live URL tester
 - **Menu Bar Manager**:
   - Collapsible menu bar separator (`omnibar_toggle` + `omnibar_separator`) with auto-hide timer
   - MacBook Notch optimization: 0pt expanded separator width (revealed on `⌘` hold for `⌘ + Drag`) and **Compact** / **Ultra Compact** menu bar spacing presets

@@ -10,6 +10,8 @@ final class OmniBarAppState: ObservableObject {
     @Published var configStatusMessage: String?
     @Published var menuBarStatusMessage: String?
     @Published var isAccessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
+    @Published var isDefaultBrowser: Bool = BrowserRouter.isDefaultBrowser
+    @Published var browserRouterStatusMessage: String?
     @Published var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
     @Published var workflows: [LoadedWorkflow] = []
 
@@ -19,6 +21,7 @@ final class OmniBarAppState: ObservableObject {
     private let menuBarController = MenuBarController()
     private let windowManager = WindowManager()
     let clipboardManager = ClipboardManager()
+    let browserRouter = BrowserRouter()
     private let appIndex = AppIndex()
     private let launcherController = LauncherWindowController()
     private lazy var settingsController = SettingsWindowController(appState: self)
@@ -133,6 +136,7 @@ final class OmniBarAppState: ObservableObject {
 
     func start() {
         isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
+        isDefaultBrowser = BrowserRouter.isDefaultBrowser
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         appIndex.refresh()
         reloadWorkflows()
@@ -332,6 +336,53 @@ final class OmniBarAppState: ObservableObject {
         }
     }
 
+    func handleIncomingURLs(_ urls: [URL]) {
+        browserRouter.open(urls: urls, config: config.browserRouter)
+    }
+
+    func testRouteURL(_ url: URL) {
+        browserRouter.open(urls: [url], config: config.browserRouter)
+    }
+
+    func refreshDefaultBrowserStatus() {
+        isDefaultBrowser = BrowserRouter.isDefaultBrowser
+    }
+
+    func setAsDefaultBrowser() {
+        BrowserRouter.requestSetAsDefaultBrowser { [weak self] isDefault in
+            guard let self else { return }
+            self.isDefaultBrowser = isDefault
+            self.browserRouterStatusMessage = isDefault
+                ? "OmniBar is now your default web browser."
+                : "Confirm the prompt or select OmniBar in System Settings -> Desktop & Dock -> Default web browser."
+        }
+    }
+
+    func importFromFinicky() {
+        do {
+            let result = try FinickyImporter.importConfiguration()
+            config.browserRouter = result.config
+            saveAndApplyConfig()
+            browserRouterStatusMessage = "Imported \(result.rewriteCount) rewrite(s) & \(result.ruleCount) rule(s) from ~/.finicky.js"
+            AppLogger.shared.log(
+                "FinickyImporter: Imported \(result.rewriteCount) rewrite(s) and \(result.ruleCount) rule(s)"
+            )
+        } catch {
+            browserRouterStatusMessage = error.localizedDescription
+            AppLogger.shared.log("FinickyImporter failed: \(error.localizedDescription)")
+        }
+    }
+
+    func moveBrowserRouteRule(from index: Int, offset: Int) {
+        let target = index + offset
+        guard config.browserRouter.rules.indices.contains(index),
+              config.browserRouter.rules.indices.contains(target) else {
+            return
+        }
+        config.browserRouter.rules.swapAt(index, target)
+        saveAndApplyConfig()
+    }
+
     func openSettings() {
         refreshAccessibilityStatus()
         settingsController.showWindowAndActivate()
@@ -405,13 +456,40 @@ final class OmniBarAppState: ObservableObject {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var appState: OmniBarAppState?
+    private var pendingURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
         let state = OmniBarAppState()
         self.appState = state
         state.start()
+        if !pendingURLs.isEmpty {
+            let urls = pendingURLs
+            pendingURLs.removeAll()
+            state.handleIncomingURLs(urls)
+        }
         AppLogger.shared.log("OmniBar started")
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let appState else {
+            pendingURLs.append(contentsOf: urls)
+            return
+        }
+        appState.handleIncomingURLs(urls)
+    }
+
+    func application(
+        _ application: NSApplication,
+        continue userActivity: NSUserActivity,
+        restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
+    ) -> Bool {
+        if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+           let url = userActivity.webpageURL {
+            self.application(application, open: [url])
+            return true
+        }
+        return false
     }
 
     private func setupMainMenu() {
