@@ -56,12 +56,28 @@ cat <<'PLIST' > "${CONTENTS_DIR}/Info.plist"
 </plist>
 PLIST
 
+LOCAL_SIGNING_ENV="${HOME}/.config/omnibar/signing.env"
+if [[ -z "${SIGN_IDENTITY:-}" && -f "$LOCAL_SIGNING_ENV" ]]; then
+    # shellcheck disable=SC1090
+    source "$LOCAL_SIGNING_ENV"
+fi
+
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+CODESIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY")
+
+if [[ -n "${SIGN_KEYCHAIN:-}" ]]; then
+    if [[ -n "${SIGN_KEYCHAIN_PASSWORD:-}" ]]; then
+        security unlock-keychain -p "$SIGN_KEYCHAIN_PASSWORD" "$SIGN_KEYCHAIN"
+    fi
+    CODESIGN_ARGS+=(--keychain "$SIGN_KEYCHAIN")
+fi
+
 echo "Signing ${APP_BUNDLE} with identity: ${SIGN_IDENTITY}..."
-codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+codesign "${CODESIGN_ARGS[@]}" "$APP_BUNDLE"
 
 echo "Verifying..."
 file "${MACOS_DIR}/${APP_NAME}"
 otool -l "${MACOS_DIR}/${APP_NAME}" | grep -A3 LC_BUILD_VERSION
-codesign -vvv "$APP_BUNDLE"
+codesign -vvv --deep --strict "$APP_BUNDLE"
+codesign -d -r - "$APP_BUNDLE" 2>&1 || true
 echo "Done: ${APP_BUNDLE}"

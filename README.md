@@ -34,7 +34,7 @@ swift test
 ./scripts/build-app.sh
 ```
 
-The packaged bundle is written to `dist/OmniBar.app`. Pass `SIGN_IDENTITY="Apple Development: ..."` to sign with a persistent developer certificate.
+The packaged bundle is written to `dist/OmniBar.app`. Run `./scripts/setup-local-signing.sh` once to create a persistent self-signed local certificate (`~/.config/omnibar/signing.env`) so macOS Accessibility permissions survive rebuilds, or pass `SIGN_IDENTITY="Apple Development: ..."` to use a developer certificate.
 
 ## Roadmap
 
