@@ -51,7 +51,7 @@ struct LauncherItem: Identifiable {
     let action: LauncherAction
     let altAction: LauncherAction?
     let altHint: String?
-    let score: Int
+    var score: Int
 
     init(
         id: String,
@@ -129,13 +129,14 @@ enum LauncherEngine {
         query: String,
         config: OmniBarConfig,
         apps: [IndexedApp],
-        workflows: [LoadedWorkflow]
+        workflows: [LoadedWorkflow],
+        usage: LauncherUsageData = LauncherUsageData()
     ) -> [LauncherItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let maxResults = max(4, config.launcher.maxResults)
 
         if trimmed.isEmpty {
-            return defaultSuggestions(config: config, apps: apps, workflows: workflows, limit: maxResults)
+            return defaultSuggestions(config: config, apps: apps, workflows: workflows, usage: usage, limit: maxResults)
         }
 
         var results: [LauncherItem] = []
@@ -246,22 +247,25 @@ enum LauncherEngine {
         }
 
         // 5. Built-in OmniBar commands
-        let clipboardKeywords = ["cb", "clip", "clipboard", "history", "paste", "maccy"]
-        let lowerTrimmed = trimmed.lowercased()
-        let clipboardKeywordBoost = clipboardKeywords.contains(lowerTrimmed) ? 1400 : nil
-        let clipboardFuzzy = ([trimmed] + clipboardKeywords.filter { $0.contains(lowerTrimmed) })
-            .compactMap { LauncherMatcher.fuzzyScore(query: trimmed, target: $0) }
-            .max()
-        if let cbScore = [clipboardKeywordBoost, LauncherMatcher.fuzzyScore(query: trimmed, target: "Clipboard History"), clipboardFuzzy].compactMap({ $0 }).max() {
-            results.append(LauncherItem(
-                id: "builtin-clipboard",
-                title: "Clipboard History",
-                subtitle: "Search and paste recent clipboard items",
-                badge: "Clipboard",
-                icon: .symbol("doc.on.clipboard", .teal),
-                action: .builtIn(.openClipboard),
-                score: cbScore
-            ))
+        if config.clipboard.enabled {
+            let clipboardKeywords = ["cb", "clip", "clipboard", "history", "paste", "maccy"]
+            let lowerTrimmed = trimmed.lowercased()
+            let exactKeywordScore = clipboardKeywords.contains(lowerTrimmed) ? 1400 : nil
+            let keywordMatchScore = clipboardKeywords
+                .compactMap { LauncherMatcher.fuzzyScore(query: trimmed, target: $0) }
+                .max()
+            let titleMatchScore = LauncherMatcher.fuzzyScore(query: trimmed, target: "Clipboard History")
+            if let cbScore = [exactKeywordScore, titleMatchScore, keywordMatchScore].compactMap({ $0 }).max() {
+                results.append(LauncherItem(
+                    id: "builtin-clipboard",
+                    title: "Clipboard History",
+                    subtitle: "Search and paste recent clipboard items",
+                    badge: "Clipboard",
+                    icon: .symbol("doc.on.clipboard", .teal),
+                    action: .builtIn(.openClipboard),
+                    score: cbScore
+                ))
+            }
         }
 
         let builtIns: [(id: String, title: String, subtitle: String, icon: String, action: LauncherBuiltInAction)] = [
@@ -305,6 +309,12 @@ enum LauncherEngine {
             }
         }
 
+        for idx in results.indices {
+            if !results[idx].id.hasPrefix("calc-") {
+                results[idx].score += usage.boost(for: results[idx].id, query: trimmed)
+            }
+        }
+
         results.sort {
             if $0.score != $1.score { return $0.score > $1.score }
             return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
@@ -334,6 +344,7 @@ enum LauncherEngine {
         config: OmniBarConfig,
         apps: [IndexedApp],
         workflows: [LoadedWorkflow],
+        usage: LauncherUsageData,
         limit: Int
     ) -> [LauncherItem] {
         var items: [LauncherItem] = []
@@ -387,6 +398,13 @@ enum LauncherEngine {
             }
         }
 
+        for idx in items.indices {
+            items[idx].score += usage.boost(for: items[idx].id, query: "")
+        }
+        items.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
         return Array(items.prefix(limit))
     }
 }

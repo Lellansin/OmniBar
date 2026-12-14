@@ -40,6 +40,8 @@ final class LauncherViewModel: ObservableObject {
     var configProvider: () -> OmniBarConfig = { OmniBarConfig() }
     var appsProvider: () -> [IndexedApp] = { [] }
     var workflowsProvider: () -> [LoadedWorkflow] = { [] }
+    var usageProvider: () -> LauncherUsageData = { LauncherUsageData() }
+    var onRecordUsage: (String, String) -> Void = { _, _ in }
     var clipboardManagerProvider: () -> ClipboardManager? = { nil }
     var onExecuteAction: (LauncherAction) -> Void = { _ in }
     var onPasteClipboardItem: (ClipboardItem, Bool) -> Void = { _, _ in }
@@ -99,7 +101,8 @@ final class LauncherViewModel: ObservableObject {
             query: query,
             config: config,
             apps: appsProvider(),
-            workflows: workflows
+            workflows: workflows,
+            usage: usageProvider()
         )
         if selectedIndex >= results.count {
             selectedIndex = max(0, results.count - 1)
@@ -370,7 +373,9 @@ final class LauncherViewModel: ObservableObject {
             return
         }
         guard results.indices.contains(selectedIndex) else { return }
-        onExecuteAction(results[selectedIndex].action)
+        let item = results[selectedIndex]
+        onRecordUsage(item.id, query)
+        onExecuteAction(item.action)
     }
 
     func executeSelectedAlternate() {
@@ -381,6 +386,7 @@ final class LauncherViewModel: ObservableObject {
         }
         guard results.indices.contains(selectedIndex) else { return }
         let item = results[selectedIndex]
+        onRecordUsage(item.id, query)
         onExecuteAction(item.altAction ?? item.action)
     }
 
@@ -394,7 +400,9 @@ final class LauncherViewModel: ObservableObject {
         }
         guard results.indices.contains(index) else { return }
         selectedIndex = index
-        onExecuteAction(results[index].action)
+        let item = results[index]
+        onRecordUsage(item.id, query)
+        onExecuteAction(item.action)
     }
 
     func togglePinSelectedClipboardItem() {
@@ -445,6 +453,12 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     }
     var workflowsProvider: () -> [LoadedWorkflow] = { [] } {
         didSet { viewModel.workflowsProvider = workflowsProvider }
+    }
+    var usageProvider: () -> LauncherUsageData = { LauncherUsageData() } {
+        didSet { viewModel.usageProvider = usageProvider }
+    }
+    var onRecordUsage: (String, String) -> Void = { _, _ in } {
+        didSet { viewModel.onRecordUsage = onRecordUsage }
     }
     var clipboardManagerProvider: () -> ClipboardManager? = { nil } {
         didSet { viewModel.clipboardManagerProvider = clipboardManagerProvider }

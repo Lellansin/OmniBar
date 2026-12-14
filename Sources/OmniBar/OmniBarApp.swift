@@ -16,6 +16,9 @@ final class OmniBarAppState: ObservableObject {
     @Published var workflows: [LoadedWorkflow] = []
 
     private let store = ConfigStore()
+    private let launcherUsageStore = LauncherUsageStore()
+    private let launcherUsageSaveQueue = DispatchQueue(label: "com.lellansin.omnibar.launcher.usage", qos: .utility)
+    private var launcherUsageData = LauncherUsageData()
     private let workflowLoader = WorkflowLoader()
     private let hotKeyManager = HotKeyManager()
     private let menuBarController = MenuBarController()
@@ -71,8 +74,16 @@ final class OmniBarAppState: ObservableObject {
         launcherController.appsProvider = { [weak self] in
             self?.appIndex.apps ?? []
         }
+        launcherUsageData = launcherUsageStore.load()
+
         launcherController.workflowsProvider = { [weak self] in
             self?.workflows ?? []
+        }
+        launcherController.usageProvider = { [weak self] in
+            self?.launcherUsageData ?? LauncherUsageData()
+        }
+        launcherController.onRecordUsage = { [weak self] itemID, query in
+            self?.recordLauncherUsage(itemID: itemID, query: query)
         }
         launcherController.clipboardManagerProvider = { [weak self] in
             self?.clipboardManager
@@ -241,6 +252,15 @@ final class OmniBarAppState: ObservableObject {
 
     func showHUD() {
         hotKeyManager.showHUDNow()
+    }
+
+    private func recordLauncherUsage(itemID: String, query: String) {
+        launcherUsageData.recordSelection(itemID: itemID, query: query)
+        let snapshot = launcherUsageData
+        let usageStore = self.launcherUsageStore
+        launcherUsageSaveQueue.async {
+            try? usageStore.save(snapshot)
+        }
     }
 
     func toggleLauncher() {

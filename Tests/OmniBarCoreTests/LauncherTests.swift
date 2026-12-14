@@ -131,4 +131,37 @@ final class LauncherTests: XCTestCase {
         let ranked = ScriptFilterParser.rank(items, query: "one")
         XCTAssertEqual(ranked.map(\.value), ["one", "one-gateway", "service-one", "drone-server", "drone-ui"])
     }
+
+    func testLauncherUsageBoostsRepeatedQuerySelectionAndPersists() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("omnibar-usage-tests-(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = LauncherUsageStore(baseDirectory: tempDir)
+        var data = LauncherUsageData()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Transient IDs must be ignored
+        data.recordSelection(itemID: "calc-42", query: "40+2", now: now)
+        data.recordSelection(itemID: "fallback-google", query: "we", now: now)
+        XCTAssertTrue(data.itemStats.isEmpty)
+
+        // Selecting WeChat for "we" builds both per-query and global boost
+        data.recordSelection(itemID: "app-/Applications/WeChat.app", query: "we", now: now)
+        data.recordSelection(itemID: "app-/Applications/WeChat.app", query: "WE", now: now.addingTimeInterval(30))
+
+        let wechatBoostForWe = data.boost(for: "app-/Applications/WeChat.app", query: "we", now: now.addingTimeInterval(60))
+        let otherBoostForWe = data.boost(for: "app-/Applications/WebStorm.app", query: "we", now: now.addingTimeInterval(60))
+        XCTAssertGreaterThan(wechatBoostForWe, 400)
+        XCTAssertEqual(otherBoostForWe, 0)
+
+        // Global frecency boost also carries across different queries
+        let wechatBoostForWc = data.boost(for: "app-/Applications/WeChat.app", query: "wc", now: now.addingTimeInterval(60))
+        XCTAssertGreaterThan(wechatBoostForWc, 0)
+        XCTAssertGreaterThan(wechatBoostForWe, wechatBoostForWc)
+
+        try store.save(data)
+        let loaded = store.load()
+        XCTAssertEqual(loaded, data)
+    }
 }
