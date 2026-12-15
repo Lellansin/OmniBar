@@ -132,9 +132,7 @@ public final class ClipboardStore: @unchecked Sendable {
     private let decoder: JSONDecoder
 
     public init(baseDirectory: URL? = nil) {
-        let base = baseDirectory ?? fileManager
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("OmniBar", isDirectory: true)
+        let base = baseDirectory ?? OmniBarPaths.applicationSupportDirectory
         self.baseDirectory = base
         self.historyURL = base.appendingPathComponent("clipboard-history.json", isDirectory: false)
         self.imagesDirectory = base.appendingPathComponent("clipboard-images", isDirectory: true)

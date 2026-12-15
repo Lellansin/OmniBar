@@ -7,9 +7,7 @@ public struct WorkflowLoader: Sendable {
         if let workflowsDirectory {
             self.workflowsDirectory = workflowsDirectory
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            self.workflowsDirectory = appSupport
-                .appendingPathComponent("OmniBar", isDirectory: true)
+            self.workflowsDirectory = OmniBarPaths.applicationSupportDirectory
                 .appendingPathComponent("workflows", isDirectory: true)
         }
     }

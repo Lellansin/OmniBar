@@ -7,9 +7,7 @@ public struct ConfigStore: Sendable {
         if let configURL {
             self.configURL = configURL
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            self.configURL = appSupport
-                .appendingPathComponent("OmniBar", isDirectory: true)
+            self.configURL = OmniBarPaths.applicationSupportDirectory
                 .appendingPathComponent("config.json")
         }
     }

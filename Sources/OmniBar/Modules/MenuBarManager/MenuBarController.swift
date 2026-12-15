@@ -250,7 +250,7 @@ final class MenuBarController: NSObject {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let reimportItem = NSMenuItem(title: "Re-import Manico & Vanilla", action: #selector(menuReimportAction), keyEquivalent: "")
+        let reimportItem = NSMenuItem(title: "Re-import Local App Configs", action: #selector(menuReimportAction), keyEquivalent: "")
         reimportItem.target = self
         menu.addItem(reimportItem)
 

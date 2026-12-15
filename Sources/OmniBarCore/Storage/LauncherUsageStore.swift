@@ -125,9 +125,7 @@ public final class LauncherUsageStore: @unchecked Sendable {
     private let decoder: JSONDecoder
 
     public init(baseDirectory: URL? = nil) {
-        let base = baseDirectory ?? fileManager
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("OmniBar", isDirectory: true)
+        let base = baseDirectory ?? OmniBarPaths.applicationSupportDirectory
         self.fileURL = base.appendingPathComponent("launcher-usage.json", isDirectory: false)
 
         let encoder = JSONEncoder()
