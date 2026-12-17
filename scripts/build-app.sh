@@ -52,6 +52,8 @@ cat <<'PLIST' > "${CONTENTS_DIR}/Info.plist"
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>OmniBar uses Automation to run workflow plugins that interact with other applications.</string>
     <key>NSUserActivityTypes</key>
     <array>
         <string>NSUserActivityTypeBrowsingWeb</string>

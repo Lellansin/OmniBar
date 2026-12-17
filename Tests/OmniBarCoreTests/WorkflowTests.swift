@@ -30,6 +30,24 @@ final class WorkflowTests: XCTestCase {
         let loaded = loader.loadWorkflows()
         XCTAssertEqual(loaded.count, 1)
         XCTAssertEqual(loaded[0].manifest, manifest)
+        XCTAssertFalse(loaded[0].manifest.triggers[0].requireSpace)
+        XCTAssertFalse(loaded[0].manifest.triggers[0].preserveOrder)
+        XCTAssertNil(loaded[0].manifest.triggers[0].debounceMs)
+
+        let triggerJSON = """
+        {
+          "keyword": "c",
+          "title": "Tabs",
+          "script": "python3 ./chrome.py tabs",
+          "requireSpace": true,
+          "debounceMs": 40,
+          "preserveOrder": true
+        }
+        """
+        let decodedTrigger = try JSONDecoder().decode(WorkflowTrigger.self, from: XCTUnwrap(triggerJSON.data(using: .utf8)))
+        XCTAssertTrue(decodedTrigger.requireSpace)
+        XCTAssertEqual(decodedTrigger.debounceMs, 40)
+        XCTAssertTrue(decodedTrigger.preserveOrder)
     }
 
     func testScriptFilterParserModsCmdAndRunAction() {
@@ -54,6 +72,7 @@ final class WorkflowTests: XCTestCase {
               "title": "Login",
               "subtitle": "Authenticate in Chrome",
               "action": "run",
+              "dismissImmediately": true,
               "runCommand": "node ./feishu-docs.mjs login",
               "icon": "person.crop.circle.badge.checkmark"
             }
@@ -69,5 +88,7 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(items[0].cmdAction, "copy")
         XCTAssertEqual(items[1].action, "run")
         XCTAssertEqual(items[1].runCommand, "node ./feishu-docs.mjs login")
+        XCTAssertFalse(items[0].dismissImmediately)
+        XCTAssertTrue(items[1].dismissImmediately)
     }
 }

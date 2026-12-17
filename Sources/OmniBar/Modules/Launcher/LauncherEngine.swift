@@ -24,7 +24,7 @@ enum LauncherAction {
     case triggerKeyword(String)
     case openURL(String)
     case copyResult(String)
-    case runShell(command: String, title: String, workingDirectory: String?, env: [String: String], copyOutput: Bool)
+    case runShell(command: String, title: String, workingDirectory: String?, env: [String: String], copyOutput: Bool, dismissImmediately: Bool = false)
     case builtIn(LauncherBuiltInAction)
     case windowAction(WindowAction)
     case webSearch(String)
@@ -40,6 +40,9 @@ struct ActiveScriptFilter {
     let iconName: String
     let workingDirectory: String?
     let env: [String: String]
+    let requireSpace: Bool
+    let debounceMs: Int?
+    let preserveOrder: Bool
 }
 
 struct LauncherItem: Identifiable {
@@ -84,6 +87,8 @@ enum LauncherEngine {
     ) -> (filter: ActiveScriptFilter, argument: String)? {
         let parsed = LauncherMatcher.parseQuery(query)
         guard !parsed.keyword.isEmpty else { return nil }
+        let leftTrimmed = String(query.drop(while: { $0.isWhitespace }))
+        let hasSpaceAfterKeyword = leftTrimmed.contains(where: { $0.isWhitespace })
 
         if let cmd = config.launcher.customCommands.first(where: {
             $0.kind == .scriptFilter &&
@@ -98,7 +103,10 @@ enum LauncherEngine {
                 actionURLTemplate: cmd.actionURLTemplate,
                 iconName: cmd.iconName,
                 workingDirectory: nil,
-                env: [:]
+                env: [:],
+                requireSpace: false,
+                debounceMs: nil,
+                preserveOrder: false
             )
             return (filter, parsed.argument)
         }
@@ -107,6 +115,9 @@ enum LauncherEngine {
             if let trigger = wf.manifest.triggers.first(where: {
                 $0.keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == parsed.keyword
             }) {
+                if trigger.requireSpace && !hasSpaceAfterKeyword {
+                    continue
+                }
                 let filter = ActiveScriptFilter(
                     id: "wf-\(wf.manifest.id)-\(trigger.keyword)",
                     title: trigger.title,
@@ -116,7 +127,10 @@ enum LauncherEngine {
                     actionURLTemplate: trigger.actionURLTemplate,
                     iconName: trigger.icon ?? wf.manifest.icon,
                     workingDirectory: wf.directoryURL.path,
-                    env: wf.manifest.env
+                    env: wf.manifest.env,
+                    requireSpace: trigger.requireSpace,
+                    debounceMs: trigger.debounceMs,
+                    preserveOrder: trigger.preserveOrder
                 )
                 return (filter, parsed.argument)
             }

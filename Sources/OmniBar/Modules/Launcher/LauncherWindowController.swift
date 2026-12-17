@@ -285,14 +285,15 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                 self?.onWindowAction(winAction)
             }
 
-        case .runShell(let command, let title, let workingDirectory, let env, let copyOutput):
+        case .runShell(let command, let title, let workingDirectory, let env, let copyOutput, let dismissImmediately):
             runShellCommand(
                 command,
                 title: title,
                 argument: "",
                 workingDirectory: workingDirectory,
                 extraEnv: env,
-                copyOutput: copyOutput
+                copyOutput: copyOutput,
+                dismissImmediately: dismissImmediately
             )
 
         case .customCommand(let cmd, let argument):
@@ -355,17 +356,22 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         argument: String,
         workingDirectory: String?,
         extraEnv: [String: String],
-        copyOutput: Bool
+        copyOutput: Bool,
+        dismissImmediately: Bool = false
     ) {
-        viewModel.statusToast = "Running \(title)..."
-        if !copyOutput {
-            // For interactive commands (like browser login), auto-close Launcher shortly if process stays open
-            let work = DispatchWorkItem { [weak self] in
-                self?.dismiss()
+        if dismissImmediately {
+            dismiss()
+        } else {
+            viewModel.statusToast = "Running \(title)..."
+            if !copyOutput {
+                // For interactive commands (like browser login), auto-close Launcher shortly if process stays open
+                let work = DispatchWorkItem { [weak self] in
+                    self?.dismiss()
+                }
+                autoDismissWorkItem?.cancel()
+                autoDismissWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: work)
             }
-            autoDismissWorkItem?.cancel()
-            autoDismissWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: work)
         }
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in

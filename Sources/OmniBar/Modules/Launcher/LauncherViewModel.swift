@@ -133,7 +133,8 @@ final class LauncherViewModel: ObservableObject {
             self.executeScriptFilterProcess(filter: filter, argument: argument, config: config, runId: runId)
         }
         scriptFilterDebounceWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+        let delay = Double(max(0, filter.debounceMs ?? 220)) / 1000.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func executeScriptFilterProcess(
@@ -185,7 +186,7 @@ final class LauncherViewModel: ObservableObject {
 
                     if exitCode == 0 {
                         let parsed = ScriptFilterParser.parse(output: stdout)
-                        let ranked = ScriptFilterParser.rank(parsed, query: argument)
+                        let ranked = filter.preserveOrder ? parsed : ScriptFilterParser.rank(parsed, query: argument)
                         var mapped: [LauncherItem] = ranked.prefix(maxResults).map { item in
                             self.makeLauncherItem(from: item, filter: filter)
                         }
@@ -273,7 +274,8 @@ final class LauncherViewModel: ObservableObject {
                 title: item.title,
                 workingDirectory: filter.workingDirectory,
                 env: filter.env,
-                copyOutput: false
+                copyOutput: false,
+                dismissImmediately: item.dismissImmediately
             )
         } else if item.action == "copy" {
             primaryAction = .copyResult(item.value)

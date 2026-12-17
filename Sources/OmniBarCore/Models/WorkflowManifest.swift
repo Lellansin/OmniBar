@@ -8,6 +8,9 @@ public struct WorkflowTrigger: Codable, Identifiable, Equatable, Sendable {
     public var script: String
     public var icon: String?
     public var actionURLTemplate: String?
+    public var requireSpace: Bool
+    public var debounceMs: Int?
+    public var preserveOrder: Bool
 
     public init(
         keyword: String,
@@ -15,7 +18,10 @@ public struct WorkflowTrigger: Codable, Identifiable, Equatable, Sendable {
         subtitle: String = "",
         script: String,
         icon: String? = nil,
-        actionURLTemplate: String? = nil
+        actionURLTemplate: String? = nil,
+        requireSpace: Bool = false,
+        debounceMs: Int? = nil,
+        preserveOrder: Bool = false
     ) {
         self.keyword = keyword
         self.title = title
@@ -23,6 +29,9 @@ public struct WorkflowTrigger: Codable, Identifiable, Equatable, Sendable {
         self.script = script
         self.icon = icon
         self.actionURLTemplate = actionURLTemplate
+        self.requireSpace = requireSpace
+        self.debounceMs = debounceMs
+        self.preserveOrder = preserveOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -33,6 +42,9 @@ public struct WorkflowTrigger: Codable, Identifiable, Equatable, Sendable {
         self.script = try container.decode(String.self, forKey: .script)
         self.icon = try container.decodeIfPresent(String.self, forKey: .icon)
         self.actionURLTemplate = try container.decodeIfPresent(String.self, forKey: .actionURLTemplate)
+        self.requireSpace = try container.decodeIfPresent(Bool.self, forKey: .requireSpace) ?? false
+        self.debounceMs = try container.decodeIfPresent(Int.self, forKey: .debounceMs)
+        self.preserveOrder = try container.decodeIfPresent(Bool.self, forKey: .preserveOrder) ?? false
     }
 }
 

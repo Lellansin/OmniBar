@@ -12,6 +12,7 @@ public struct ScriptFilterItem: Identifiable, Equatable, Sendable {
     public let cmdArg: String?
     public let cmdSubtitle: String?
     public let cmdAction: String?
+    public let dismissImmediately: Bool
 
     public init(
         id: String,
@@ -24,7 +25,8 @@ public struct ScriptFilterItem: Identifiable, Equatable, Sendable {
         icon: String? = nil,
         cmdArg: String? = nil,
         cmdSubtitle: String? = nil,
-        cmdAction: String? = nil
+        cmdAction: String? = nil,
+        dismissImmediately: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -37,6 +39,7 @@ public struct ScriptFilterItem: Identifiable, Equatable, Sendable {
         self.cmdArg = cmdArg
         self.cmdSubtitle = cmdSubtitle
         self.cmdAction = cmdAction
+        self.dismissImmediately = dismissImmediately
     }
 }
 
@@ -146,6 +149,7 @@ public enum ScriptFilterParser {
             let action = stringValue(dict["action"])
             let runCommand = stringValue(dict["runCommand"])
             let icon = stringValue(dict["icon"])
+            let dismissImmediately = (dict["dismissImmediately"] as? Bool) ?? false
 
             var cmdArg: String?
             var cmdSubtitle: String?
@@ -168,7 +172,8 @@ public enum ScriptFilterParser {
                 icon: icon,
                 cmdArg: cmdArg,
                 cmdSubtitle: cmdSubtitle,
-                cmdAction: cmdAction
+                cmdAction: cmdAction,
+                dismissImmediately: dismissImmediately
             ))
         }
         return results
