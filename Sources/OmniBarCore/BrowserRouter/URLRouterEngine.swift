@@ -183,4 +183,98 @@ public enum URLRouterEngine {
             profileDirectory: nil
         )
     }
+
+    public static func urlsMatchForTabReuse(_ targetURL: URL, openTabURL: String) -> Bool {
+        let trimmedOpen = openTabURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedOpen.isEmpty,
+              let target = URLComponents(url: targetURL, resolvingAgainstBaseURL: false),
+              let open = URLComponents(string: trimmedOpen)
+        else {
+            return false
+        }
+
+        let targetScheme = (target.scheme ?? "").lowercased()
+        let openScheme = (open.scheme ?? "").lowercased()
+        guard !targetScheme.isEmpty, targetScheme == openScheme else {
+            return false
+        }
+
+        let targetHost = (target.host ?? "").lowercased()
+        let openHost = (open.host ?? "").lowercased()
+        guard targetHost == openHost else {
+            return false
+        }
+
+        let effectivePort: (URLComponents, String) -> Int? = { comp, scheme in
+            if let port = comp.port {
+                if (scheme == "http" && port == 80) || (scheme == "https" && port == 443) {
+                    return nil
+                }
+                return port
+            }
+            return nil
+        }
+        guard effectivePort(target, targetScheme) == effectivePort(open, openScheme) else {
+            return false
+        }
+
+        let normalizePath: (String) -> String = { raw in
+            var p = raw
+            while p.count > 1 && p.hasSuffix("/") {
+                p.removeLast()
+            }
+            return p.isEmpty ? "/" : p
+        }
+        guard normalizePath(target.path) == normalizePath(open.path) else {
+            return false
+        }
+
+        let normalizeQuery: (URLComponents) -> [(String, String)] = { comp in
+            (comp.queryItems ?? [])
+                .map { ($0.name, $0.value ?? "") }
+                .sorted { lhs, rhs in
+                    if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
+                    return lhs.1 < rhs.1
+                }
+        }
+        let targetQuery = normalizeQuery(target)
+        let openQuery = normalizeQuery(open)
+        guard targetQuery.count == openQuery.count,
+              zip(targetQuery, openQuery).allSatisfy({ $0.0 == $1.0 && $0.1 == $1.1 })
+        else {
+            return false
+        }
+
+        let targetFragment = target.fragment ?? ""
+        let openFragment = open.fragment ?? ""
+        let isSPARoute: (String) -> Bool = { frag in
+            frag.hasPrefix("/") || frag.hasPrefix("!/")
+        }
+        if isSPARoute(targetFragment) || isSPARoute(openFragment) {
+            return targetFragment == openFragment
+        }
+        return true
+    }
+
+    public static func windowTitleMatchesProfile(_ windowTitle: String, candidates: [String]) -> Bool {
+        let cleanedTitle = stripFormatScalars(windowTitle)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !cleanedTitle.isEmpty else { return false }
+
+        for candidate in candidates {
+            let cleanedCandidate = stripFormatScalars(candidate)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            guard !cleanedCandidate.isEmpty else { continue }
+            if cleanedTitle.hasSuffix(" - google chrome - \(cleanedCandidate)") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func stripFormatScalars(_ value: String) -> String {
+        String(value.unicodeScalars.filter { $0.properties.generalCategory != .format })
+    }
 }

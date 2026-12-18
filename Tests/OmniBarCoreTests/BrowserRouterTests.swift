@@ -146,4 +146,64 @@ final class BrowserRouterTests: XCTestCase {
         XCTAssertEqual(parsed.rules[2].hostPatterns, ["/(^|\\.)personal\\.example\\.com$/"])
         XCTAssertEqual(parsed.rules[2].profileDirectory, "Default")
     }
+
+    func testBrowserRouterConfigDefaultsReuseExistingChromeTabWhenMissingInJSON() throws {
+        let legacyJSON = #"""
+        {
+          "enabled": true,
+          "defaultBrowserName": "Google Chrome",
+          "defaultBrowserBundleID": "com.google.Chrome",
+          "defaultBrowserPath": "/Applications/Google Chrome.app",
+          "defaultProfileDirectory": "Default",
+          "rewrites": [],
+          "rules": []
+        }
+        """#
+        let data = try XCTUnwrap(legacyJSON.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(BrowserRouterConfig.self, from: data)
+        XCTAssertTrue(decoded.reuseExistingChromeTab)
+    }
+
+    func testURLsMatchForTabReuse() throws {
+        let base = try XCTUnwrap(URL(string: "https://Example.COM/docs/guide/"))
+        XCTAssertTrue(URLRouterEngine.urlsMatchForTabReuse(base, openTabURL: "https://example.com/docs/guide"))
+        XCTAssertTrue(URLRouterEngine.urlsMatchForTabReuse(base, openTabURL: "https://example.com:443/docs/guide/"))
+
+        let withAnchor = try XCTUnwrap(URL(string: "https://example.com/docs/guide#section-2"))
+        XCTAssertTrue(URLRouterEngine.urlsMatchForTabReuse(withAnchor, openTabURL: "https://example.com/docs/guide#section-1"))
+        XCTAssertTrue(URLRouterEngine.urlsMatchForTabReuse(withAnchor, openTabURL: "https://example.com/docs/guide"))
+
+        let withQuery = try XCTUnwrap(URL(string: "https://example.com/search?a=1&b=2"))
+        XCTAssertTrue(URLRouterEngine.urlsMatchForTabReuse(withQuery, openTabURL: "https://example.com/search?b=2&a=1"))
+        XCTAssertFalse(URLRouterEngine.urlsMatchForTabReuse(withQuery, openTabURL: "https://example.com/search?a=1&b=3"))
+
+        let spaRouteA = try XCTUnwrap(URL(string: "https://example.com/#/settings"))
+        XCTAssertTrue(URLRouterEngine.urlsMatchForTabReuse(spaRouteA, openTabURL: "https://example.com/#/settings"))
+        XCTAssertFalse(URLRouterEngine.urlsMatchForTabReuse(spaRouteA, openTabURL: "https://example.com/#/profile"))
+        XCTAssertFalse(URLRouterEngine.urlsMatchForTabReuse(spaRouteA, openTabURL: "https://example.com/"))
+
+        let httpURL = try XCTUnwrap(URL(string: "http://example.com/docs/guide"))
+        XCTAssertFalse(URLRouterEngine.urlsMatchForTabReuse(httpURL, openTabURL: "https://example.com/docs/guide"))
+    }
+
+    func testWindowTitleMatchesProfile() {
+        XCTAssertTrue(
+            URLRouterEngine.windowTitleMatchesProfile(
+                "Quarterly Review\u{200B} - Google Chrome - Alex (Work)",
+                candidates: ["Alex (Work)", "Work"]
+            )
+        )
+        XCTAssertFalse(
+            URLRouterEngine.windowTitleMatchesProfile(
+                "Personal Inbox - Google Chrome - Personal",
+                candidates: ["Alex (Work)"]
+            )
+        )
+        XCTAssertFalse(
+            URLRouterEngine.windowTitleMatchesProfile(
+                "Untitled",
+                candidates: ["Personal"]
+            )
+        )
+    }
 }

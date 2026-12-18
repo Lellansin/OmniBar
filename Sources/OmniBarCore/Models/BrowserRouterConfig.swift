@@ -96,6 +96,7 @@ public struct BrowserRouterConfig: Codable, Equatable, Sendable {
     public var defaultBrowserBundleID: String?
     public var defaultBrowserPath: String?
     public var defaultProfileDirectory: String?
+    public var reuseExistingChromeTab: Bool
     public var rewrites: [URLRewriteRule]
     public var rules: [BrowserRouteRule]
 
@@ -105,6 +106,7 @@ public struct BrowserRouterConfig: Codable, Equatable, Sendable {
         defaultBrowserBundleID: String? = "com.google.Chrome",
         defaultBrowserPath: String? = "/Applications/Google Chrome.app",
         defaultProfileDirectory: String? = nil,
+        reuseExistingChromeTab: Bool = true,
         rewrites: [URLRewriteRule] = [],
         rules: [BrowserRouteRule] = []
     ) {
@@ -113,6 +115,7 @@ public struct BrowserRouterConfig: Codable, Equatable, Sendable {
         self.defaultBrowserBundleID = defaultBrowserBundleID
         self.defaultBrowserPath = defaultBrowserPath
         self.defaultProfileDirectory = defaultProfileDirectory
+        self.reuseExistingChromeTab = reuseExistingChromeTab
         self.rewrites = rewrites
         self.rules = rules
     }
@@ -124,6 +127,7 @@ public struct BrowserRouterConfig: Codable, Equatable, Sendable {
         self.defaultBrowserBundleID = try container.decodeIfPresent(String.self, forKey: .defaultBrowserBundleID) ?? "com.google.Chrome"
         self.defaultBrowserPath = try container.decodeIfPresent(String.self, forKey: .defaultBrowserPath) ?? "/Applications/Google Chrome.app"
         self.defaultProfileDirectory = try container.decodeIfPresent(String.self, forKey: .defaultProfileDirectory)
+        self.reuseExistingChromeTab = try container.decodeIfPresent(Bool.self, forKey: .reuseExistingChromeTab) ?? true
         self.rewrites = try container.decodeIfPresent([URLRewriteRule].self, forKey: .rewrites) ?? []
         self.rules = try container.decodeIfPresent([BrowserRouteRule].self, forKey: .rules) ?? []
     }

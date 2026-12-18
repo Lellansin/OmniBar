@@ -76,6 +76,11 @@ struct BrowserRouterSettingsPane: View {
                             appState.saveAndApplyConfig()
                         }
 
+                    Toggle("Focus existing Chrome tab if URL is already open", isOn: $appState.config.browserRouter.reuseExistingChromeTab)
+                        .onChange(of: appState.config.browserRouter.reuseExistingChromeTab) { _, _ in
+                            appState.saveAndApplyConfig()
+                        }
+
                     Divider()
 
                     HStack(spacing: 12) {

@@ -1,13 +1,28 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import OmniBarCore
 
 struct RoutedURLEvent: Identifiable {
-    let id = UUID()
+    let id: UUID
     let timestamp: Date
     let originalURL: String
     let finalURL: String
-    let targetSummary: String
+    var targetSummary: String
+
+    init(
+        id: UUID = UUID(),
+        timestamp: Date,
+        originalURL: String,
+        finalURL: String,
+        targetSummary: String
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.originalURL = originalURL
+        self.finalURL = finalURL
+        self.targetSummary = targetSummary
+    }
 }
 
 struct InstalledBrowserOption: Identifiable, Hashable {
@@ -114,8 +129,10 @@ final class BrowserRouter: ObservableObject {
             "BrowserRouter: \(url.absoluteString) -> \(resolution.finalURL.absoluteString) via \(targetSummary)"
         )
 
+        let eventID = UUID()
         recentEvents.insert(
             RoutedURLEvent(
+                id: eventID,
                 timestamp: Date(),
                 originalURL: url.absoluteString,
                 finalURL: resolution.finalURL.absoluteString,
@@ -144,9 +161,27 @@ final class BrowserRouter: ObservableObject {
         }
 
         let targetBundleID = Bundle(url: appURL)?.bundleIdentifier ?? resolution.browserBundleID
-        if ChromeProfileReader.isChrome(bundleIdentifier: targetBundleID, appPath: appURL.path),
-           let profileDir = resolution.profileDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !profileDir.isEmpty {
+        let rawProfile = resolution.profileDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profileDir = (rawProfile?.isEmpty == false) ? rawProfile : nil
+        let isChrome = ChromeProfileReader.isChrome(bundleIdentifier: targetBundleID, appPath: appURL.path)
+        let scheme = resolution.finalURL.scheme?.lowercased() ?? ""
+
+        if config.reuseExistingChromeTab,
+           isChrome,
+           (scheme == "http" || scheme == "https"),
+           let runningChrome = findRunningApplication(bundleID: targetBundleID, appURL: appURL) {
+            openOrReuseInChrome(
+                url: resolution.finalURL,
+                chromeURL: appURL,
+                running: runningChrome,
+                bundleID: targetBundleID,
+                profileDirectory: profileDir,
+                eventID: eventID
+            )
+            return
+        }
+
+        if isChrome, let profileDir {
             openInChromeProfile(
                 url: resolution.finalURL,
                 chromeURL: appURL,
@@ -156,11 +191,109 @@ final class BrowserRouter: ObservableObject {
             return
         }
 
+        openStandard(url: resolution.finalURL, appURL: appURL)
+    }
+
+    private struct ChromeAXWindowSnapshot: Sendable {
+        let bounds: CGRect
+        let title: String
+    }
+
+    private struct ChromeOpenTabEntry {
+        let windowID: String
+        let bounds: CGRect
+        let windowTitle: String
+        let tabIndex: Int
+        let tabURL: String
+    }
+
+    private func openStandard(url: URL, appURL: URL) {
         let openConfig = NSWorkspace.OpenConfiguration()
         openConfig.activates = true
-        NSWorkspace.shared.open([resolution.finalURL], withApplicationAt: appURL, configuration: openConfig) { _, error in
+        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: openConfig) { _, error in
             if let error {
-                AppLogger.shared.log("BrowserRouter: Failed opening \(resolution.finalURL.absoluteString): \(error.localizedDescription)")
+                AppLogger.shared.log("BrowserRouter: Failed opening \(url.absoluteString): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func findRunningApplication(bundleID: String?, appURL: URL) -> NSRunningApplication? {
+        NSWorkspace.shared.runningApplications.first { app in
+            if let bundleID, app.bundleIdentifier == bundleID {
+                return true
+            }
+            return app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL
+                == appURL.resolvingSymlinksInPath().standardizedFileURL
+        }
+    }
+
+    private func openOrReuseInChrome(
+        url: URL,
+        chromeURL: URL,
+        running: NSRunningApplication,
+        bundleID: String?,
+        profileDirectory: String?,
+        eventID: UUID
+    ) {
+        let chromePID = running.processIdentifier
+        let axSnapshots = snapshotChromeAXWindows(pid: chromePID)
+        let profileCandidates: [String]
+        if let profileDirectory {
+            profileCandidates = ChromeProfileReader.loadProfiles()
+                .first { $0.directory == profileDirectory }?
+                .menuCandidates ?? []
+        } else {
+            profileCandidates = []
+        }
+
+        let appTarget = appleScriptApplicationTarget(bundleID: bundleID, appURL: chromeURL)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let matchedTab = Self.findMatchingChromeTab(
+                appTarget: appTarget,
+                targetURL: url,
+                profileDirectory: profileDirectory,
+                profileCandidates: profileCandidates,
+                axSnapshots: axSnapshots
+            )
+
+            if let match = matchedTab,
+               let focusTarget = Self.activateChromeTabViaAppleScript(
+                   appTarget: appTarget,
+                   windowID: match.windowID,
+                   tabIndex: match.tabIndex
+               ) {
+                Thread.sleep(forTimeInterval: 0.03)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.focusChromeAXWindow(
+                        running: running,
+                        bounds: focusTarget.bounds,
+                        tabTitle: focusTarget.tabTitle,
+                        profileCandidates: profileCandidates
+                    )
+                    if let idx = self.recentEvents.firstIndex(where: { $0.id == eventID }) {
+                        self.recentEvents[idx].targetSummary += " [Reused Tab]"
+                    }
+                    AppLogger.shared.log(
+                        "BrowserRouter: Reused existing Chrome tab (window=\(match.windowID), tab=\(match.tabIndex)) for \(url.absoluteString)"
+                    )
+                }
+                return
+            }
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let profileDirectory {
+                    self.openInChromeProfile(
+                        url: url,
+                        chromeURL: chromeURL,
+                        bundleID: bundleID,
+                        profileDirectory: profileDirectory
+                    )
+                } else {
+                    self.openStandard(url: url, appURL: chromeURL)
+                }
             }
         }
     }
@@ -171,13 +304,7 @@ final class BrowserRouter: ObservableObject {
         bundleID: String?,
         profileDirectory: String
     ) {
-        let running = NSWorkspace.shared.runningApplications.first { app in
-            if let bundleID, app.bundleIdentifier == bundleID {
-                return true
-            }
-            return app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL
-                == chromeURL.resolvingSymlinksInPath().standardizedFileURL
-        }
+        let running = findRunningApplication(bundleID: bundleID, appURL: chromeURL)
 
         if let running {
             if running.isHidden {
@@ -259,5 +386,326 @@ final class BrowserRouter: ObservableObject {
             return selfBid.caseInsensitiveCompare(targetBid) == .orderedSame
         }
         return false
+    }
+
+    private func appleScriptApplicationTarget(bundleID: String?, appURL: URL) -> String {
+        if let bundleID, !bundleID.isEmpty {
+            return "application id \"\(Self.escapeAppleScriptString(bundleID))\""
+        }
+        return "application \"\(Self.escapeAppleScriptString(appURL.path))\""
+    }
+
+    nonisolated private static func escapeAppleScriptString(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    private func snapshotChromeAXWindows(pid: pid_t) -> [ChromeAXWindowSnapshot] {
+        guard AXIsProcessTrusted() else { return [] }
+        let appElement = AXUIElementCreateApplication(pid)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement]
+        else {
+            return []
+        }
+
+        return windows.compactMap { win in
+            guard let bounds = Self.readAXWindowBounds(win) else { return nil }
+            let title = Self.readAXStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
+            return ChromeAXWindowSnapshot(bounds: bounds, title: title)
+        }
+    }
+
+    private func focusChromeAXWindow(
+        running: NSRunningApplication,
+        bounds: CGRect?,
+        tabTitle: String,
+        profileCandidates: [String]
+    ) {
+        if running.isHidden {
+            running.unhide()
+        }
+        running.activate()
+
+        guard AXIsProcessTrusted() else { return }
+        let appElement = AXUIElementCreateApplication(running.processIdentifier)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement],
+              !windows.isEmpty
+        else {
+            return
+        }
+
+        let cleanedTabTitle = Self.stripFormatScalars(tabTitle)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+
+        let matchesTitle: (String) -> Bool = { axTitle in
+            let cleanedAX = Self.stripFormatScalars(axTitle)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            if !profileCandidates.isEmpty,
+               !URLRouterEngine.windowTitleMatchesProfile(cleanedAX, candidates: profileCandidates) {
+                return false
+            }
+            if !cleanedTabTitle.isEmpty {
+                return cleanedAX.hasPrefix(cleanedTabTitle) || cleanedAX.contains(cleanedTabTitle)
+            }
+            return true
+        }
+
+        var targetWindow: AXUIElement?
+        if let bounds {
+            targetWindow = windows.first { win in
+                guard let axBounds = Self.readAXWindowBounds(win),
+                      Self.boundsApproxEqual(axBounds, bounds)
+                else {
+                    return false
+                }
+                let axTitle = Self.readAXStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
+                return matchesTitle(axTitle)
+            }
+        }
+
+        if targetWindow == nil {
+            targetWindow = windows.first { win in
+                let axTitle = Self.readAXStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
+                return matchesTitle(axTitle)
+            }
+        }
+
+        if targetWindow == nil, let bounds {
+            targetWindow = windows.first { win in
+                guard let axBounds = Self.readAXWindowBounds(win) else { return false }
+                return Self.boundsApproxEqual(axBounds, bounds)
+            }
+        }
+
+        guard let targetWindow else { return }
+
+        var minimizedValue: CFTypeRef?
+        if AXUIElementCopyAttributeValue(targetWindow, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
+           let isMinimized = minimizedValue as? Bool,
+           isMinimized {
+            AXUIElementSetAttributeValue(targetWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        AXUIElementSetAttributeValue(targetWindow, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(targetWindow, kAXRaiseAction as CFString)
+    }
+
+    nonisolated private static func findMatchingChromeTab(
+        appTarget: String,
+        targetURL: URL,
+        profileDirectory: String?,
+        profileCandidates: [String],
+        axSnapshots: [ChromeAXWindowSnapshot]
+    ) -> ChromeOpenTabEntry? {
+        if profileDirectory != nil && (profileCandidates.isEmpty || axSnapshots.isEmpty) {
+            return nil
+        }
+
+        let script = [
+            "tell \(appTarget)",
+            "    set outLines to {}",
+            "    repeat with w in windows",
+            "        try",
+            "            set wid to ((id of w) as text)",
+            "            set b to bounds of w",
+            "            set bStr to ((item 1 of b) as text) & \",\" & ((item 2 of b) as text) & \",\" & ((item 3 of b) as text) & \",\" & ((item 4 of b) as text)",
+            "            set wName to \"\"",
+            "            try",
+            "                set wName to (name of w) as text",
+            "            end try",
+            "            set idx to 1",
+            "            repeat with t in tabs of w",
+            "                try",
+            "                    set tURL to URL of t",
+            "                    if tURL is not missing value then",
+            "                        set end of outLines to (wid & tab & bStr & tab & (idx as text) & tab & wName & tab & tURL)",
+            "                    end if",
+            "                end try",
+            "                set idx to idx + 1",
+            "            end repeat",
+            "        end try",
+            "    end repeat",
+            "    set AppleScript's text item delimiters to linefeed",
+            "    return outLines as text",
+            "end tell"
+        ].joined(separator: "\n")
+
+        guard let raw = runAppleScript(script), !raw.isEmpty else {
+            return nil
+        }
+
+        var entries: [ChromeOpenTabEntry] = []
+        for line in raw.components(separatedBy: .newlines) {
+            let parts = line.components(separatedBy: "\t")
+            guard parts.count >= 5,
+                  let bounds = parseChromeBounds(parts[1]),
+                  let tabIndex = Int(parts[2])
+            else {
+                continue
+            }
+            let winID = parts[0]
+            let winTitle = parts[3]
+            let tabURL = parts[4...].joined(separator: "\t")
+            entries.append(
+                ChromeOpenTabEntry(
+                    windowID: winID,
+                    bounds: bounds,
+                    windowTitle: winTitle,
+                    tabIndex: tabIndex,
+                    tabURL: tabURL
+                )
+            )
+        }
+
+        for entry in entries {
+            guard URLRouterEngine.urlsMatchForTabReuse(targetURL, openTabURL: entry.tabURL) else {
+                continue
+            }
+
+            if profileDirectory != nil {
+                let cleanedWinName = stripFormatScalars(entry.windowTitle)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                let matchesWindowProfile = axSnapshots.contains { snap in
+                    guard boundsApproxEqual(snap.bounds, entry.bounds),
+                          URLRouterEngine.windowTitleMatchesProfile(snap.title, candidates: profileCandidates)
+                    else {
+                        return false
+                    }
+                    if cleanedWinName.isEmpty {
+                        return true
+                    }
+                    let cleanedAX = stripFormatScalars(snap.title)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .lowercased()
+                    return cleanedAX.hasPrefix(cleanedWinName) || cleanedAX.contains(cleanedWinName)
+                }
+                guard matchesWindowProfile else {
+                    continue
+                }
+            }
+
+            return entry
+        }
+
+        return nil
+    }
+
+    nonisolated private static func activateChromeTabViaAppleScript(
+        appTarget: String,
+        windowID: String,
+        tabIndex: Int
+    ) -> (bounds: CGRect?, tabTitle: String)? {
+        let escapedWID = escapeAppleScriptString(windowID)
+        let script = [
+            "tell \(appTarget)",
+            "    repeat with w in windows",
+            "        try",
+            "            if ((id of w) as text) is \"\(escapedWID)\" then",
+            "                try",
+            "                    if miniaturized of w is true then",
+            "                        set miniaturized of w to false",
+            "                    end if",
+            "                end try",
+            "                set active tab index of w to \(tabIndex)",
+            "                set b to bounds of w",
+            "                set bStr to ((item 1 of b) as text) & \",\" & ((item 2 of b) as text) & \",\" & ((item 3 of b) as text) & \",\" & ((item 4 of b) as text)",
+            "                set tTitle to \"\"",
+            "                try",
+            "                    set tTitle to (title of active tab of w) as text",
+            "                end try",
+            "                return bStr & tab & tTitle",
+            "            end if",
+            "        end try",
+            "    end repeat",
+            "end tell",
+            "return \"\""
+        ].joined(separator: "\n")
+
+        guard let raw = runAppleScript(script) else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+        let parts = trimmed.components(separatedBy: "\t")
+        let bounds = parts.first.flatMap { parseChromeBounds($0) }
+        let tabTitle = parts.count >= 2 ? parts[1...].joined(separator: "\t") : ""
+        return (bounds: bounds, tabTitle: tabTitle)
+    }
+
+    nonisolated private static func runAppleScript(_ source: String) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", source]
+        let outPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    nonisolated private static func parseChromeBounds(_ raw: String) -> CGRect? {
+        let nums = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard nums.count == 4 else { return nil }
+        let left = nums[0]
+        let top = nums[1]
+        let right = nums[2]
+        let bottom = nums[3]
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
+    private static func readAXWindowBounds(_ window: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posVal = posRef,
+              let sizeVal = sizeRef,
+              CFGetTypeID(posVal) == AXValueGetTypeID(),
+              CFGetTypeID(sizeVal) == AXValueGetTypeID()
+        else {
+            return nil
+        }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        AXValueGetValue(posVal as! AXValue, .cgPoint, &point)
+        AXValueGetValue(sizeVal as! AXValue, .cgSize, &size)
+        return CGRect(origin: point, size: size)
+    }
+
+    private static func readAXStringAttribute(_ element: AXUIElement, attribute: CFString) -> String? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &ref) == .success else {
+            return nil
+        }
+        return ref as? String
+    }
+
+    nonisolated private static func boundsApproxEqual(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat = 6) -> Bool {
+        abs(lhs.origin.x - rhs.origin.x) <= tolerance
+            && abs(lhs.origin.y - rhs.origin.y) <= tolerance
+            && abs(lhs.size.width - rhs.size.width) <= tolerance
+            && abs(lhs.size.height - rhs.size.height) <= tolerance
+    }
+
+    nonisolated private static func stripFormatScalars(_ value: String) -> String {
+        String(value.unicodeScalars.filter { $0.properties.generalCategory != .format })
     }
 }
