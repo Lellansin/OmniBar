@@ -508,6 +508,7 @@ final class BrowserRouter: ObservableObject {
         }
 
         let script = [
+            "set fieldSep to character id 9",
             "tell \(appTarget)",
             "    set outLines to {}",
             "    repeat with w in windows",
@@ -524,7 +525,7 @@ final class BrowserRouter: ObservableObject {
             "                try",
             "                    set tURL to URL of t",
             "                    if tURL is not missing value then",
-            "                        set end of outLines to (wid & tab & bStr & tab & (idx as text) & tab & wName & tab & tURL)",
+            "                        set end of outLines to (wid & fieldSep & bStr & fieldSep & (idx as text) & fieldSep & wName & fieldSep & tURL)",
             "                    end if",
             "                end try",
             "                set idx to idx + 1",
@@ -604,6 +605,7 @@ final class BrowserRouter: ObservableObject {
     ) -> (bounds: CGRect?, tabTitle: String)? {
         let escapedWID = escapeAppleScriptString(windowID)
         let script = [
+            "set fieldSep to character id 9",
             "tell \(appTarget)",
             "    repeat with w in windows",
             "        try",
@@ -620,7 +622,7 @@ final class BrowserRouter: ObservableObject {
             "                try",
             "                    set tTitle to (title of active tab of w) as text",
             "                end try",
-            "                return bStr & tab & tTitle",
+            "                return bStr & fieldSep & tTitle",
             "            end if",
             "        end try",
             "    end repeat",
@@ -646,16 +648,27 @@ final class BrowserRouter: ObservableObject {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", source]
         let outPipe = Pipe()
+        let errPipe = Pipe()
         process.standardOutput = outPipe
-        process.standardError = FileHandle.nullDevice
+        process.standardError = errPipe
         do {
             try process.run()
         } catch {
+            Task { @MainActor in
+                AppLogger.shared.log("BrowserRouter: Failed to launch osascript: \(error.localizedDescription)")
+            }
             return nil
         }
         let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
+        let status = process.terminationStatus
+        guard status == 0 else {
+            let errText = String(data: errData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            Task { @MainActor in
+                AppLogger.shared.log("BrowserRouter: AppleScript failed (exit \(status)): \(errText)")
+            }
             return nil
         }
         return String(data: data, encoding: .utf8)
