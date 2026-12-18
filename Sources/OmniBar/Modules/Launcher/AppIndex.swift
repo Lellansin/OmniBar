@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 struct IndexedApp: Identifiable, Sendable {
@@ -12,7 +13,24 @@ struct IndexedApp: Identifiable, Sendable {
 final class AppIndex: ObservableObject {
     @Published private(set) var apps: [IndexedApp] = []
 
+    private let watchQueue = DispatchQueue(label: "com.lellansin.omnibar.appindex.watch", qos: .utility)
+    private var watchers: [DispatchSourceFileSystemObject] = []
+    private var pendingRefreshWorkItem: DispatchWorkItem?
+
+    init() {
+        startWatchingDirectories()
+    }
+
+    deinit {
+        pendingRefreshWorkItem?.cancel()
+        for source in watchers {
+            source.cancel()
+        }
+    }
+
     func refresh() {
+        pendingRefreshWorkItem?.cancel()
+        pendingRefreshWorkItem = nil
         Task.detached(priority: .userInitiated) {
             let scanned = Self.scanApplications()
             await MainActor.run { [weak self] in
@@ -20,6 +38,52 @@ final class AppIndex: ObservableObject {
                 AppLogger.shared.log("AppIndex: Indexed \(scanned.count) applications")
             }
         }
+    }
+
+    private func startWatchingDirectories() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let candidateDirs = [
+            "/Applications",
+            "/Applications/Utilities",
+            "\(home)/Applications"
+        ]
+
+        var watchedCount = 0
+        for dir in candidateDirs {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else {
+                continue
+            }
+            let fd = Darwin.open(dir, O_EVTONLY)
+            guard fd >= 0 else { continue }
+
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .delete, .rename, .extend],
+                queue: watchQueue
+            )
+            source.setEventHandler { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.scheduleDebouncedRefresh()
+                }
+            }
+            source.setCancelHandler {
+                Darwin.close(fd)
+            }
+            source.resume()
+            watchers.append(source)
+            watchedCount += 1
+        }
+        AppLogger.shared.log("AppIndex: Watching \(watchedCount) application directories")
+    }
+
+    private func scheduleDebouncedRefresh() {
+        pendingRefreshWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.refresh()
+        }
+        pendingRefreshWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private nonisolated static func scanApplications() -> [IndexedApp] {
