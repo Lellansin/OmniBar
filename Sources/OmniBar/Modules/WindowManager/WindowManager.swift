@@ -348,21 +348,11 @@ final class WindowManager {
                 ? (idx + 1) % screens.count
                 : (idx - 1 + screens.count) % screens.count
             let targetV = screens[nextIdx].visibleFrame.integral
-            let relCenterX = v.width > 0 ? (current.midX - v.minX) / v.width : 0.5
-            let relCenterY = v.height > 0 ? (current.midY - v.minY) / v.height : 0.5
-            let relW = v.width > 0 ? min(1.0, current.width / v.width) : 1.0
-            let relH = v.height > 0 ? min(1.0, current.height / v.height) : 1.0
-            let newW: CGFloat = current.width > targetV.width
-                ? min(targetV.width, max(min(200, targetV.width), round(targetV.width * relW)))
-                : current.width
-            let newH: CGFloat = current.height > targetV.height
-                ? min(targetV.height, max(min(150, targetV.height), round(targetV.height * relH)))
-                : current.height
-            let desiredX = round(targetV.minX + relCenterX * targetV.width - newW / 2)
-            let desiredY = round(targetV.minY + relCenterY * targetV.height - newH / 2)
-            let newX = min(max(targetV.minX, desiredX), targetV.maxX - newW)
-            let newY = min(max(targetV.minY, desiredY), targetV.maxY - newH)
-            return CGRect(x: newX, y: newY, width: newW, height: newH)
+            return WindowGeometry.frameForDisplayMove(
+                current: current,
+                sourceVisible: v,
+                targetVisible: targetV
+            )
 
         case .makeLarger:
             let step: CGFloat = 30
