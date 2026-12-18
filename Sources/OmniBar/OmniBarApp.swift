@@ -12,6 +12,7 @@ final class OmniBarAppState: ObservableObject {
     @Published var isAccessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
     @Published var isDefaultBrowser: Bool = BrowserRouter.isDefaultBrowser
     @Published var browserRouterStatusMessage: String?
+    @Published var keyRemapperStatusMessage: String?
     @Published var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
     @Published var workflows: [LoadedWorkflow] = []
 
@@ -25,6 +26,7 @@ final class OmniBarAppState: ObservableObject {
     private let windowManager = WindowManager()
     let clipboardManager = ClipboardManager()
     let browserRouter = BrowserRouter()
+    let keyRemapperManager = KeyRemapperManager()
     private let appIndex = AppIndex()
     private let launcherController = LauncherWindowController()
     private lazy var settingsController = SettingsWindowController(appState: self)
@@ -155,6 +157,7 @@ final class OmniBarAppState: ObservableObject {
             self?.config.clipboard ?? ClipboardConfig()
         }
         hotKeyManager.apply(config: config)
+        keyRemapperManager.apply(config: config.keyRemapper)
         let forcePositions = shouldForceApplyImportedPositions
         shouldForceApplyImportedPositions = false
         menuBarController.apply(
@@ -181,6 +184,7 @@ final class OmniBarAppState: ObservableObject {
             AppLogger.shared.log("Config save failed: \(error.localizedDescription)")
         }
         hotKeyManager.apply(config: config)
+        keyRemapperManager.apply(config: config.keyRemapper)
         menuBarController.apply(config: config.menuBar)
         clipboardManager.pruneIfNeeded()
     }
@@ -220,6 +224,7 @@ final class OmniBarAppState: ObservableObject {
             self.config = imported
             try store.save(imported)
             hotKeyManager.apply(config: imported)
+            keyRemapperManager.apply(config: imported.keyRemapper)
             menuBarController.apply(config: imported.menuBar, forceApplyPreferredPositions: true)
             configStatusMessage = "Imported config from \(url.lastPathComponent)"
             AppLogger.shared.log("Imported config from \(url.path)")
@@ -239,6 +244,7 @@ final class OmniBarAppState: ObservableObject {
     func refreshAccessibilityStatus() {
         isAccessibilityTrusted = WindowManager.isAccessibilityTrusted
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        keyRemapperManager.apply(config: config.keyRemapper)
     }
 
     func requestAccessibilityPermission() {
@@ -393,6 +399,31 @@ final class OmniBarAppState: ObservableObject {
         }
     }
 
+    func importFromKarabiner() {
+        do {
+            let result = try KarabinerImporter.importConfiguration()
+            var nextConfig = result.config
+            keyRemapperManager.refreshKarabinerStatus { [weak self] karabinerRunning in
+                guard let self else { return }
+                nextConfig.enabled = !karabinerRunning
+                self.config.keyRemapper = nextConfig
+                self.config.importedFromKarabiner = true
+                self.saveAndApplyConfig()
+                if karabinerRunning {
+                    self.keyRemapperStatusMessage = "Imported \(result.globalHIDCount) global HID, \(result.deviceHIDCount) device HID, & \(result.complexRuleCount) complex rules from '\(result.profileName)'. Quit Karabiner-Elements, then enable Key Remapper."
+                } else {
+                    self.keyRemapperStatusMessage = "Imported & enabled \(result.globalHIDCount) global HID, \(result.deviceHIDCount) device HID, & \(result.complexRuleCount) complex rules from '\(result.profileName)'."
+                }
+            }
+            AppLogger.shared.log(
+                "KarabinerImporter: Imported globalHID=\(result.globalHIDCount), deviceHID=\(result.deviceHIDCount), complex=\(result.complexRuleCount)"
+            )
+        } catch {
+            keyRemapperStatusMessage = error.localizedDescription
+            AppLogger.shared.log("KarabinerImporter failed: \(error.localizedDescription)")
+        }
+    }
+
     func moveBrowserRouteRule(from index: Int, offset: Int) {
         let target = index + offset
         guard config.browserRouter.rules.indices.contains(index),
@@ -417,6 +448,7 @@ final class OmniBarAppState: ObservableObject {
             AppLogger.shared.log("Failed saving re-imported config: \(error.localizedDescription)")
         }
         hotKeyManager.apply(config: config)
+        keyRemapperManager.apply(config: config.keyRemapper)
         menuBarController.apply(config: config.menuBar, forceApplyPreferredPositions: migrated.importedFromVanilla)
         let appBound = config.shortcuts.filter(\.isBound).count
         let winBound = config.windowManager.shortcuts.filter(\.isBound).count

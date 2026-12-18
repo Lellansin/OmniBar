@@ -42,6 +42,17 @@ struct MigrationSettingsPane: View {
                             .font(.system(size: 12))
                             .foregroundStyle(appState.config.importedFromSpectacle ? .green : .secondary)
                     }
+
+                    Divider()
+
+                    HStack {
+                        Text("Karabiner-Elements Import")
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Text(appState.config.importedFromKarabiner ? "Imported (\(appState.config.keyRemapper.hidMappings.count) HID / \(appState.config.keyRemapper.complexRules.count) complex)" : "Not imported")
+                            .font(.system(size: 12))
+                            .foregroundStyle(appState.config.importedFromKarabiner ? .green : .secondary)
+                    }
                 }
             }
 
@@ -49,8 +60,16 @@ struct MigrationSettingsPane: View {
                 Button("Re-import from Manico, Vanilla & Spectacle") {
                     appState.reimportFromLocalApps()
                 }
+                Button("Import from Karabiner-Elements") {
+                    appState.importFromKarabiner()
+                }
                 if let status = appState.migrationStatusMessage {
                     Text(status)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                if let kStatus = appState.keyRemapperStatusMessage {
+                    Text(kStatus)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

@@ -73,6 +73,21 @@ struct GeneralSettingsPane: View {
                 Divider().padding(.vertical, 8)
 
                 ModuleToggleRow(
+                    icon: "command",
+                    title: "Key Remapper",
+                    subtitle: "HID swaps & app-scoped modifier rules (replaces Karabiner-Elements)",
+                    isOn: Binding(
+                        get: { appState.config.keyRemapper.enabled },
+                        set: {
+                            appState.config.keyRemapper.enabled = $0
+                            appState.saveAndApplyConfig()
+                        }
+                    )
+                )
+
+                Divider().padding(.vertical, 8)
+
+                ModuleToggleRow(
                     icon: "arrow.triangle.branch",
                     title: "URL Router",
                     subtitle: "Route links by domain or scheme to browsers & Chrome profiles (replaces Finicky)",

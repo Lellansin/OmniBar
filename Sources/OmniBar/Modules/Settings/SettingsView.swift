@@ -9,6 +9,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     case clipboard
     case appSwitcher
     case windows
+    case keyRemapper
     case browserRouter
     case menuBar
     case migration
@@ -23,6 +24,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .clipboard: return "Clipboard"
         case .appSwitcher: return "App Switcher"
         case .windows: return "Windows"
+        case .keyRemapper: return "Key Remapper"
         case .browserRouter: return "URL Router"
         case .menuBar: return "Menu Bar"
         case .migration: return "Migration"
@@ -37,6 +39,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .clipboard: return "doc.on.clipboard"
         case .appSwitcher: return "keyboard"
         case .windows: return "macwindow.on.rectangle"
+        case .keyRemapper: return "command"
         case .browserRouter: return "arrow.triangle.branch"
         case .menuBar: return "menubar.rectangle"
         case .migration: return "arrow.triangle.2.circlepath"
@@ -107,6 +110,7 @@ struct SettingsView: View {
         case .clipboard: return !appState.config.clipboard.enabled
         case .appSwitcher: return !appState.config.appSwitcherEnabled
         case .windows: return !appState.config.windowManager.enabled
+        case .keyRemapper: return !appState.config.keyRemapper.enabled
         case .browserRouter: return !appState.config.browserRouter.enabled
         case .menuBar: return !appState.config.menuBar.enabled
         default: return false
@@ -127,6 +131,8 @@ struct SettingsView: View {
                 AppSwitcherSettingsPane(appState: appState)
             case .windows:
                 WindowsSettingsPane(appState: appState)
+            case .keyRemapper:
+                KeyRemapperSettingsPane(appState: appState, keyRemapperManager: appState.keyRemapperManager)
             case .browserRouter:
                 BrowserRouterSettingsPane(appState: appState, browserRouter: appState.browserRouter)
             case .menuBar:
