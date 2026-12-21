@@ -470,6 +470,21 @@ final class BrowserRouter: ObservableObject {
             }
         }
 
+        if targetWindow == nil, let bounds, !profileCandidates.isEmpty {
+            let boundsAndProfileMatches = windows.filter { win in
+                guard let axBounds = Self.readAXWindowBounds(win),
+                      Self.boundsApproxEqual(axBounds, bounds)
+                else {
+                    return false
+                }
+                let axTitle = Self.readAXStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
+                return URLRouterEngine.windowTitleMatchesProfile(axTitle, candidates: profileCandidates)
+            }
+            if boundsAndProfileMatches.count == 1 {
+                targetWindow = boundsAndProfileMatches[0]
+            }
+        }
+
         if targetWindow == nil {
             targetWindow = windows.first { win in
                 let axTitle = Self.readAXStringAttribute(win, attribute: kAXTitleAttribute as CFString) ?? ""
@@ -508,6 +523,17 @@ final class BrowserRouter: ObservableObject {
         }
 
         let script = [
+            "on sanitizeField(s)",
+            "    set savedDelims to AppleScript's text item delimiters",
+            "    repeat with badChar in {character id 9, linefeed, return}",
+            "        set AppleScript's text item delimiters to badChar",
+            "        set parts to text items of s",
+            "        set AppleScript's text item delimiters to \" \"",
+            "        set s to parts as text",
+            "    end repeat",
+            "    set AppleScript's text item delimiters to savedDelims",
+            "    return s",
+            "end sanitizeField",
             "set fieldSep to character id 9",
             "tell \(appTarget)",
             "    set outLines to {}",
@@ -518,7 +544,7 @@ final class BrowserRouter: ObservableObject {
             "            set bStr to ((item 1 of b) as text) & \",\" & ((item 2 of b) as text) & \",\" & ((item 3 of b) as text) & \",\" & ((item 4 of b) as text)",
             "            set wName to \"\"",
             "            try",
-            "                set wName to (name of w) as text",
+            "                set wName to my sanitizeField((title of active tab of w) as text)",
             "            end try",
             "            set idx to 1",
             "            repeat with t in tabs of w",
@@ -570,22 +596,29 @@ final class BrowserRouter: ObservableObject {
             }
 
             if profileDirectory != nil {
-                let cleanedWinName = stripFormatScalars(entry.windowTitle)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .lowercased()
-                let matchesWindowProfile = axSnapshots.contains { snap in
-                    guard boundsApproxEqual(snap.bounds, entry.bounds),
-                          URLRouterEngine.windowTitleMatchesProfile(snap.title, candidates: profileCandidates)
-                    else {
-                        return false
-                    }
-                    if cleanedWinName.isEmpty {
-                        return true
-                    }
-                    let cleanedAX = stripFormatScalars(snap.title)
+                let boundsMatches = axSnapshots.filter { boundsApproxEqual($0.bounds, entry.bounds) }
+                let matchesWindowProfile: Bool
+                if boundsMatches.count == 1 {
+                    matchesWindowProfile = URLRouterEngine.windowTitleMatchesProfile(
+                        boundsMatches[0].title,
+                        candidates: profileCandidates
+                    )
+                } else {
+                    let cleanedWinName = stripFormatScalars(entry.windowTitle)
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                         .lowercased()
-                    return cleanedAX.hasPrefix(cleanedWinName) || cleanedAX.contains(cleanedWinName)
+                    matchesWindowProfile = boundsMatches.contains { snap in
+                        guard URLRouterEngine.windowTitleMatchesProfile(snap.title, candidates: profileCandidates) else {
+                            return false
+                        }
+                        if cleanedWinName.isEmpty {
+                            return true
+                        }
+                        let cleanedAX = stripFormatScalars(snap.title)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .lowercased()
+                        return cleanedAX.hasPrefix(cleanedWinName) || cleanedAX.contains(cleanedWinName)
+                    }
                 }
                 guard matchesWindowProfile else {
                     continue
