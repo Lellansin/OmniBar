@@ -2,25 +2,84 @@ import AppKit
 import OmniBarCore
 import SwiftUI
 
-struct KeyRecorderView: NSViewRepresentable {
+struct KeyRecorderView: View {
     @Binding var keyCode: Int?
     @Binding var modifierFlags: Int?
     @Binding var keyDisplay: String?
     var onChange: () -> Void = {}
 
+    @State private var isRecording = false
+
+    private var isBound: Bool {
+        keyCode != nil && modifierFlags != nil
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if isBound || isRecording {
+                Button {
+                    isRecording = false
+                    keyCode = nil
+                    modifierFlags = nil
+                    keyDisplay = nil
+                    onChange()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isRecording ? "Clear shortcut and stop recording" : "Clear shortcut")
+            } else {
+                Color.clear
+                    .frame(width: 18, height: 18)
+            }
+
+            KeyRecorderRepresentable(
+                keyCode: $keyCode,
+                modifierFlags: $modifierFlags,
+                keyDisplay: $keyDisplay,
+                isRecording: $isRecording,
+                onChange: onChange
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct KeyRecorderRepresentable: NSViewRepresentable {
+    @Binding var keyCode: Int?
+    @Binding var modifierFlags: Int?
+    @Binding var keyDisplay: String?
+    @Binding var isRecording: Bool
+    var onChange: () -> Void
+
     func makeNSView(context: Context) -> KeyRecorderButton {
         let button = KeyRecorderButton()
+        configureCallbacks(for: button)
+        return button
+    }
+
+    func updateNSView(_ nsView: KeyRecorderButton, context: Context) {
+        configureCallbacks(for: nsView)
+        nsView.syncRecordingState(isRecording)
+        nsView.updateDisplay(keyCode: keyCode, modifierFlags: modifierFlags, keyDisplay: keyDisplay)
+    }
+
+    private func configureCallbacks(for button: KeyRecorderButton) {
         button.onRecorded = { code, flags, display in
             keyCode = code
             modifierFlags = flags
             keyDisplay = display
             onChange()
         }
-        return button
-    }
-
-    func updateNSView(_ nsView: KeyRecorderButton, context: Context) {
-        nsView.updateDisplay(keyCode: keyCode, modifierFlags: modifierFlags, keyDisplay: keyDisplay)
+        button.onRecordingChanged = { recording in
+            if isRecording != recording {
+                isRecording = recording
+            }
+        }
     }
 }
 
@@ -28,6 +87,7 @@ final class KeyRecorderButton: NSButton {
     private var isRecording = false
     private var localMonitor: Any?
     var onRecorded: ((Int?, Int?, String?) -> Void)?
+    var onRecordingChanged: ((Bool) -> Void)?
 
     private var currentKeyCode: Int?
     private var currentModifierFlags: Int?
@@ -37,6 +97,9 @@ final class KeyRecorderButton: NSButton {
         super.init(frame: frameRect)
         bezelStyle = .rounded
         font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+        lineBreakMode = .byTruncatingTail
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
         target = self
         action = #selector(toggleRecording)
     }
@@ -46,7 +109,13 @@ final class KeyRecorderButton: NSButton {
     }
 
     deinit {
-        stopRecording()
+        stopRecording(notify: false)
+    }
+
+    func syncRecordingState(_ desired: Bool) {
+        if !desired && isRecording {
+            stopRecording(notify: false)
+        }
     }
 
     func updateDisplay(keyCode: Int?, modifierFlags: Int?, keyDisplay: String?) {
@@ -69,15 +138,17 @@ final class KeyRecorderButton: NSButton {
 
     private func startRecording() {
         isRecording = true
-        title = "Press shortcut..."
+        title = "Press keys…"
+        onRecordingChanged?(true)
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if event.keyCode == 53 { // Escape cancels
                 self.stopRecording()
                 return nil
             }
-            if event.keyCode == 51 && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-                // Delete clears shortcut
+            if (event.keyCode == 51 || event.keyCode == 117)
+                && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                // Backspace or Forward Delete clears shortcut
                 self.stopRecording()
                 self.onRecorded?(nil, nil, nil)
                 return nil
@@ -95,12 +166,16 @@ final class KeyRecorderButton: NSButton {
         }
     }
 
-    private func stopRecording() {
+    private func stopRecording(notify: Bool = true) {
+        let wasRecording = isRecording
         isRecording = false
         if let localMonitor {
             NSEvent.removeMonitor(localMonitor)
             self.localMonitor = nil
         }
         updateDisplay(keyCode: currentKeyCode, modifierFlags: currentModifierFlags, keyDisplay: currentKeyDisplay)
+        if notify && wasRecording {
+            onRecordingChanged?(false)
+        }
     }
 }

@@ -112,7 +112,7 @@ struct AppSwitcherSettingsPane: View {
                                 ) {
                                     appState.saveAndApplyConfig()
                                 }
-                                .frame(width: 112, height: 26)
+                                .frame(width: 138, height: 26)
 
                                 Button(role: .destructive) {
                                     appState.removeShortcut(id: appState.config.shortcuts[index].id)
@@ -120,6 +120,7 @@ struct AppSwitcherSettingsPane: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .help("Remove app from list")
                             }
                             .padding(.vertical, 6)
 

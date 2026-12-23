@@ -44,7 +44,7 @@ struct ClipboardSettingsPane: View {
                         ) {
                             appState.saveAndApplyConfig()
                         }
-                        .frame(width: 120, height: 26)
+                        .frame(width: 142, height: 26)
                     }
 
                     Divider()
