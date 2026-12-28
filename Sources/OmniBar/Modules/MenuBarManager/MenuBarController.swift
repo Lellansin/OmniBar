@@ -71,20 +71,31 @@ final class MenuBarController: NSObject {
             separatorItem.length = 10000
             separatorItem.button?.image = nil
             separatorItem.button?.title = ""
-            toggleItem.button?.image = NSImage(
-                systemSymbolName: "chevron.right",
+            toggleItem.button?.image = makeToggleChevronImage(
+                systemName: "chevron.left",
                 accessibilityDescription: "Expand hidden menu bar items"
             )
             toggleItem.button?.toolTip = "OmniBar: Expand menu bar (Right-click for menu)"
         } else {
             updateExpandedSeparatorAppearance()
-            toggleItem.button?.image = NSImage(
-                systemSymbolName: "chevron.left",
+            toggleItem.button?.image = makeToggleChevronImage(
+                systemName: "chevron.right",
                 accessibilityDescription: "Collapse menu bar items"
             )
             toggleItem.button?.toolTip = "OmniBar: Collapse menu bar (Hold ⌘ to reveal & drag separator)"
             scheduleAutoHideIfNeeded()
         }
+    }
+
+    private func makeToggleChevronImage(systemName: String, accessibilityDescription: String) -> NSImage? {
+        let base = NSImage(
+            systemSymbolName: systemName,
+            accessibilityDescription: accessibilityDescription
+        )
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        let image = base?.withSymbolConfiguration(symbolConfig)
+        image?.isTemplate = true
+        return image
     }
 
     private func updateExpandedSeparatorAppearance() {
@@ -113,9 +124,10 @@ final class MenuBarController: NSObject {
         sep.autosaveName = Self.separatorAutosaveName
         sep.button?.appearsDisabled = true
 
-        let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let toggle = NSStatusBar.system.statusItem(withLength: 16)
         toggle.autosaveName = Self.toggleAutosaveName
         if let button = toggle.button {
+            button.imagePosition = .imageOnly
             button.target = self
             button.action = #selector(handleToggleClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
